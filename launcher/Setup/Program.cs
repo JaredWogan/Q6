@@ -112,7 +112,6 @@ class Installer
     }
     static bool SafeReady(DriveInfo d) { try { return d.IsReady; } catch { return false; } }
     static string[] SafeDirs(string p) { try { return Directory.GetDirectories(p); } catch { return new string[0]; } }
-    static string[] SafeDirs(string p) { try { return Directory.GetDirectories(p); } catch { return new string[0]; } }
     static IEnumerable<string> ShortcutPaths()
     {
         yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Q6.lnk");

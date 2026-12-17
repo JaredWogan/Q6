@@ -58,7 +58,7 @@ function Get-VodkaSchema {
         ) }
         [ordered]@{ page = 'Game'; title = 'Add-ons you own'; items = @(
             (S 'ultimateEdition' 'Ultimate Edition content' (OnOff 'I own it' 'No') 'off' 'Only unlocks what is already in your game files.')
-            (S 'viceCityPack' 'Add-on pack (9PLVSSH8849X)' (OnOff 'I own it' 'No') 'off' 'Only unlocks what is already in your game files.')
+            (S 'viceCityPack' 'Add-on pack' (OnOff 'I own it' 'No') 'off' 'Only unlocks what is already in your game files.')
         ) }
         [ordered]@{ page = 'Display'; title = 'Screen'; items = @(
             (S 'resolution' 'Resolution' $res 'default' 'The size the game renders its picture at. Pick your monitor''s size.')

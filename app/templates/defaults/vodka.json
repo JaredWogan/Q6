@@ -1,6 +1,6 @@
 {
   "console": "series-x",
-  "resolution": "2560x1440",
+  "resolution": "default",
   "gameLanguage": "auto",
   "dlssPreset": "K",
   "dlssInt8": "off",
@@ -9,8 +9,8 @@
   "dsLightbar": "dynamic",
   "dsInput": "auto",
   "prepareMode": "full",
-  "subrenderWorkers": "8",
-  "cardBudget": "14500",
+  "subrenderWorkers": "default",
+  "cardBudget": "default",
   "skipIntro": "on",
   "ultimateEdition": "on",
   "viceCityPack": "on",

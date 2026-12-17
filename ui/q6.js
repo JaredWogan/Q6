@@ -219,7 +219,7 @@ function renderMods() {
           ${r.error ? `<span class="tag err" title="${esc(r.error)}">couldn't check</span>` : ''}</div>
         <p class="m-desc">${esc(r.desc)}</p>
         ${r.patches.length ? `<details class="m-patches"><summary>${r.patches.length} Q6 compatibility patch${r.patches.length > 1 ? 'es' : ''} applied</summary><ul>${r.patches.map(p => `<li>${esc(p)}</li>`).join('')}</ul></details>` : ''}
-        ${r.key === 'emotes' && r.installed ? `<div class="m-extra"><button class="switch ${r.extra.poseOn ? 'on' : ''}" data-pose></button><span>${r.extra.poseOn ? 'Emote animations on (Kerosene body shape off)' : 'Kerosene body shape on (emotes are the game's own dances)'}</span></div>` : ''}
+        ${r.key === 'emotes' && r.installed ? `<div class="m-extra"><button class="switch ${r.extra.poseOn ? 'on' : ''}" data-pose></button><span>${r.extra.poseOn ? 'Emote animations on (Kerosene body shape off)' : 'Kerosene body shape on (emotes are built-in dances)'}</span></div>` : ''}
       </div>
       <div class="m-side">
         <div class="m-ctrl"><select data-ver ${r.versions.length ? '' : 'disabled'}>${opts.join('')}</select>
