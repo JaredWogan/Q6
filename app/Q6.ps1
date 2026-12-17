@@ -114,7 +114,7 @@ function Get-State {
         running = ($running -gt 0); progress = (Read-Progress); job = (Get-Job); updates = $upd; checked = $cache['_checked']
         autoUpdate = [bool](Get-Opt $Cfg.app 'autoUpdate' $true); saveProfile = (Get-Opt $Cfg.app 'saveProfile' 'Main')
         paths = $P; pathOverrides = $Cfg.paths; shortcut = [ordered]@{ desktop = (Test-Q6Shortcut 'desktop'); start = (Test-Q6Shortcut 'start') }; shortcutAsked = [bool](Get-Opt $Cfg.app 'shortcutAsked' $false)
-        lastPlay = (Get-Opt $Cfg.app 'lastPlay' $null); discord = (Get-DiscordState); updateRepo = (Get-Opt $Cfg.app 'updateRepo' 'JaredWogan/Q6')
+        lastPlay = (Get-Opt $Cfg.app 'lastPlay' $null); discord = (Get-DiscordState); playtime = (Get-Playtime); updateRepo = (Get-Opt $Cfg.app 'updateRepo' 'JaredWogan/Q6')
     }
 }
 function Get-SettingsPayload([string]$b) {
@@ -290,6 +290,7 @@ function Test-WindowAlive {
 }
 $script:quit = $false; $script:restart = $false
 $script:lastGameCheck = [DateTime]::MinValue; $script:gameWasRunning = $false
+try { Import-IgnitionPlaytime } catch { Log "  playtime import: $($_.Exception.Message)" }
 $script:iconWatchUntil = [DateTime]::MinValue; $script:lastIconCheck = [DateTime]::MinValue
 $started = Get-Date
 Open-Window "http://127.0.0.1:$Port/?t=$token"
@@ -323,6 +324,7 @@ try {
                 if ($now) { try { [void](Set-GameWindowIcon) } catch {} }      # a window it made later (or a game started elsewhere)
                 if ($script:gameWasRunning -and -not $now) { try { $c = Sync-BuildLogs; Log "  game closed: $c log(s) copied into LOGS" } catch {} }
                 $script:gameWasRunning = $now
+                try { Update-Playtime } catch { Log "  playtime: $($_.Exception.Message)" }
                 Update-Discord      # Discord Rich Presence: what Q6 is doing (if it is on and Discord runs)
             }
             # the window is gone (no heartbeat for 12 s after it first spoke, or none within 90 s of the start)

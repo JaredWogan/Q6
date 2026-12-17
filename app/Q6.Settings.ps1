@@ -243,13 +243,19 @@ function Get-LmbValues {
     $v['_console'] = Get-Opt $st.settings '_console' 'x'
     $own = Get-LmbOwned; foreach ($a in $OwnedAddons) { $v["_own:$($a.id)"] = $(if ($own -contains $a.id) { 'on' } else { 'off' }) }
     foreach ($k in (Get-GameValues).GetEnumerator()) { $v["game:$($k.Key)"] = $k.Value }
+    # Ray Reconstruction kept as vodka spells it (see Sync-RayReconstruction): LMB's name for it is shown
+    if ($v['game:upscaler'] -eq 'dlss' -and $v['game:ray_reconstruction'] -eq 'on') { $v['game:upscaler'] = 'dlss-rr' }
     $v
 }
 function Set-LmbValue([string]$key, [string]$value) {
     if ($key -like '_own:*') { Set-LmbOwned ($key.Substring(5)) ($value -eq 'on'); return }
     if ($key -like 'game:*') {
         $gk = $key.Substring(5); if ($gk -notmatch '^[a-z0-9_]+$') { throw "Not a game setting: $gk" }
-        Set-GameSetting $gk (($value -replace '[\r\n]+', ' ').Trim()); return
+        $val = ($value -replace '[\r\n]+', ' ').Trim()
+        Set-GameSetting $gk $val
+        # Ray Reconstruction: LMB's upscaler = dlss-rr, vodka's ray_reconstruction = on, kept in step
+        if ($gk -eq 'upscaler') { Set-GameSetting 'ray_reconstruction' $(if ($val -eq 'dlss-rr') { 'on' } else { 'off' }) }
+        return
     }
     if ($key -like '_*') { $st = Get-BuildState 'lmb'; $st.settings[$key] = $value; Save-BuildState 'lmb' $st; return }
     $f = Get-LmbOptionsFile
@@ -345,6 +351,17 @@ function Get-GameValues {
     if (-not (Test-Path -LiteralPath $f)) { return $out }
     foreach ($l in [IO.File]::ReadAllLines($f)) { if ($l -match '^\s*([a-z0-9_]+)\s*=\s*(.*?)\s*$') { $out[$matches[1]] = ($matches[2] -replace '\s*[;#].*$', '').Trim() } }
     $out
+}
+function Sync-RayReconstruction([string]$b) {
+    # Ray Reconstruction is spelled differently by the two builds in their shared settings.ini: vodka
+    # reads ray_reconstruction = on next to upscaler = dlss; LMB ignores that key and wants upscaler =
+    # dlss-rr instead (vodka doesn't know dlss-rr). ray_reconstruction keeps the choice; before each
+    # start the upscaler line is set to what the build starting reads.
+    $v = Get-GameValues
+    $up = "$($v['upscaler'])"; $rr = "$($v['ray_reconstruction'])"
+    if ($up -eq 'dlss-rr' -and $rr -ne 'on') { Set-GameSetting 'ray_reconstruction' 'on'; $rr = 'on' }
+    if ($b -eq 'lmb' -and $rr -eq 'on' -and $up -eq 'dlss') { Set-GameSetting 'upscaler' 'dlss-rr'; Log '  Ray Reconstruction: upscaler = dlss-rr for LMB' }
+    if ($b -eq 'vodka' -and $up -eq 'dlss-rr') { Set-GameSetting 'upscaler' 'dlss'; Log '  Ray Reconstruction: upscaler = dlss with ray_reconstruction = on for vodka' }
 }
 function Set-GameSetting([string]$key, [string]$value) {
     $file = Get-GameSettingsFile

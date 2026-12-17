@@ -29,6 +29,7 @@
 - **Settings:** every launch setting of the active build with plain names and short descriptions, plus the in-game settings. Both builds share your key bindings, saves and the settings they have in common.
 - **Saves:** save profiles with their slots. Switch, create, back up, import from a folder or zip, and give each profile a nickname and a note. Your saves are backed up before every switch, update and import.
 - **Backups:** every file an update replaced, every removed mod and every saves backup, with restore, pin, delete and size limits.
+- **Playtime:** a running total of your game time, shown beside Play (imports Ignition's total once).
 - **Discord status:** optional Rich Presence that shows "Playing Q6 Launcher" with a timer.
 - **Tools:** shader warm-up, graphics runtime checks, shader cache clean-up and other checks.
 - **Moving from Ignition:** Q6 can bring over an existing Ignition setup (builds, mods, key binds, saves and shader cache) without changing it.

@@ -75,7 +75,9 @@ function renderPlay() {
     box.appendChild(c);
   }
   const chips = $('#chips'); chips.innerHTML = '';
-  const add = (html, cls, fn) => { const c = h(`<span class="chip ${cls || ''}">${html}</span>`); if (fn) { c.classList.add('link'); c.onclick = fn; } chips.appendChild(c); };
+  const add = (html, cls, fn) => { const c = h(`<span class="chip ${cls || ''}">${html}</span>`); if (fn) { c.classList.add('link'); c.onclick = fn; } chips.appendChild(c); return c; };
+  const PT = S.playtime || {};
+  if (PT.total) { const c = add(`Played <b>${hrs(PT.total)}</b>`); c.title = `vodka ${hrs(PT.vodka)} · Larp More Better ${hrs(PT.lmb)}` + (PT.ignition ? ` (includes ${hrs(PT.ignition)} from Ignition)` : ''); }
   if (bi.installed) add(`<span class="dot"></span>${esc(bi.long)} <b>${esc(bi.version || '')}</b>`);
   if (S.updates) add(`<span class="dot"></span><b>${S.updates}</b> update${S.updates > 1 ? 's' : ''} ready`, 'warn', () => go('mods'));
   else add(`Checked <b>${ago(S.checked)}</b>`, '', () => go('mods'));
@@ -538,6 +540,7 @@ async function loadTools() {
 }
 
 // --- Q6 -----------------------------------------------------------------------------------------
+function hrs(sec) { const m = Math.floor((sec || 0) / 60), hh = Math.floor(m / 60); return hh ? `${hh.toLocaleString()} h ${m % 60} m` : `${m} m`; }
 function renderQ6() {
   const g = $('#q6Grid'); g.innerHTML = '';
   const gd = tool('folder', 'Game folder', `<p>The folder with game_scarlett_master.exe. Both builds run this copy of the game.</p><div class="pathrow"><input type="text" id="gdPath" value="${esc(S.gameDir || S.suggestedGameDir || '')}" spellcheck="false"><button class="btn" id="gdPick">Browse</button><button class="btn" id="gdExe">Find the exe</button></div><div class="row"><button class="btn primary" id="gdSave">Use this folder</button></div>`);

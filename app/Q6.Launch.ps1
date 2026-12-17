@@ -116,7 +116,7 @@ function Start-Q6Game {
     if (-not $game) { throw 'Pick the game folder first (Settings > Q6).' }
     if (-not (Test-BuildInstalled $b)) { throw "$($Builds[$b].Long) isn't installed yet: install it on the Play page." }
     if ((Get-GameProcess 'vodka').Count -or (Get-GameProcess 'lmb').Count) { throw 'The game is already running.' }
-    try { Use-ShippedDefaults $b; Use-Build $b } catch { Log "  shipped defaults: $($_.Exception.Message)" }
+    try { Use-ShippedDefaults $b; Use-Build $b; Sync-RayReconstruction $b } catch { Log "  shipped defaults: $($_.Exception.Message)" }
     $pf = Get-ProgressFile; Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue
     $weather = (Get-WeatherModOn) -and -not (Test-PartOff 'weather')
     $genv = @{ LARP_DATA_DIR = $P.Data; LARP_PRECOMPILE_PROGRESS = $pf }
@@ -395,4 +395,49 @@ function Test-Q6Shortcut([string]$where) {
         if (-not $dir) { return $false }
         Test-Path -LiteralPath (Join-Path $dir 'Q6.lnk')
     } catch { $false }
+}
+
+# --- playtime ------------------------------------------------------------------------------------
+# Q6 counts the time a build's game runs (checked every 10 s while Q6 is open). If Q6 was closed and
+# opened again while the game ran, the time in between counts too (the game process is the same one).
+# Ignition's own total (launcher.ini play_seconds, all of it vodka) is added once.
+function Get-PlayCfg {
+    $pt = Get-Opt $Cfg.app 'playtime' $null
+    if (-not $pt) { $pt = [ordered]@{ vodka = 0; lmb = 0; pid = 0; until = 0; ignition = 0 }; $Cfg.app.playtime = $pt }
+    foreach ($k in 'vodka', 'lmb', 'pid', 'until', 'ignition') { if (-not $pt.Contains($k)) { $pt[$k] = 0 } }
+    $pt
+}
+function Import-IgnitionPlaytime {
+    $pt = Get-PlayCfg
+    if ([bool](Get-Opt $Cfg.app 'playtimeImported' $false)) { return }
+    $ign = Find-Ignition
+    $Cfg.app.playtimeImported = $true
+    if ($ign) {
+        $f = Join-Path $ign 'launcher.ini'
+        if (Test-Path -LiteralPath $f) {
+            $m = Select-String -LiteralPath $f -Pattern '^\s*play_seconds\s*=\s*(\d+)' | Select-Object -First 1
+            if ($m) { $s = [int64]$m.Matches[0].Groups[1].Value; $pt.ignition = $s; $pt.vodka = [int64]$pt.vodka + $s; Log "  playtime: $([math]::Round($s / 3600, 1)) h imported from Ignition" }
+        }
+    }
+    Save-Q6Config
+}
+function Update-Playtime {
+    $pt = Get-PlayCfg
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    foreach ($b in 'vodka', 'lmb') {
+        $p = $null; try { $p = @(Get-GameProcess $b) | Select-Object -First 1 } catch {}
+        if (-not $p) { continue }
+        $from = $now
+        if ([int]$pt.pid -eq $p.Id -and [int64]$pt.until -gt 0) { $from = [int64]$pt.until }
+        else { try { $from = ([DateTimeOffset]$p.StartTime).ToUnixTimeSeconds() } catch {} }
+        $add = [math]::Max(0, [math]::Min($now - $from, 7 * 86400))
+        $pt[$b] = [int64]$pt[$b] + $add; $pt.pid = $p.Id; $pt.until = $now
+        if (($now - [int64](Get-Opt $Cfg.app 'playtimeSaved' 0)) -ge 60 -or $add -gt 60) { $Cfg.app.playtimeSaved = $now; Save-Q6Config }
+        return
+    }
+    if ([int]$pt.pid) { $pt.pid = 0; $pt.until = 0; Save-Q6Config }      # the game closed: the last bit is saved
+}
+function Get-Playtime {
+    $pt = Get-PlayCfg
+    [ordered]@{ total = [int64]$pt.vodka + [int64]$pt.lmb; vodka = [int64]$pt.vodka; lmb = [int64]$pt.lmb; ignition = [int64]$pt.ignition }
 }
