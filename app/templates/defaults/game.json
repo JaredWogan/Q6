@@ -1,9 +1,9 @@
 {
-  "frame_rate": "unlimited",
+  "frame_rate": "120",
   "upscaler": "dlss",
-  "upscaler_mode": "quality",
-  "upscaler_sharpening": "0.4",
-  "frame_generation": "2x",
+  "upscaler_mode": "native",
+  "upscaler_sharpening": "off",
+  "frame_generation": "3x",
   "frame_generator": "dlss",
   "first_person": "off",
   "taa": "1",
@@ -19,11 +19,15 @@
   "panel_scale": "75%",
   "rain_fix": "on",
   "draw_scale": "80%",
+  "rr_mode": "quality",
   "desired_fps": "60",
-  "lighting_quality": "high",
   "texture_distance_high_mat": "1",
   "texture_distance_medium_mat": "1",
   "texture_distance_far_1": "16",
   "texture_distance_far_2": "16",
-  "texture_streaming_quality": "ultra"
+  "texture_streaming_quality": "ultra",
+  "shadow_soft_shadows": "low",
+  "rt_directional_shadows": "low",
+  "rt_dynamic_shadows": "off",
+  "rr_preset": "d"
 }

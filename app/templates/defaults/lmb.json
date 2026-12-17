@@ -22,7 +22,7 @@
   "streamline": "on",
   "mfg_unlocker": "off",
   "nvapi_cvv": "off",
-  "rt_ultra": "off",
+  "rt_ultra": "rr",
   "rt_experimental": "off",
   "rt_q3_probes": "32",
   "rr_rt_blend": "auto",
@@ -64,5 +64,10 @@
   "byte_views": "default",
   "vram_priority": "default",
   "owned_addons": "9PN4LLBR8RCH,9PLVSSH8849X",
-  "fg_target": "120"
+  "fg_target": "120",
+  "vibrance": "0.15",
+  "letterbox": "off",
+  "dark_edges": "off",
+  "vignette": "off",
+  "depth_of_field": "off"
 }

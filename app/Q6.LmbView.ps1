@@ -144,7 +144,7 @@ function Convert-LmbGroups($raw, $gameRows = @()) {
     # LMB's groups -> Q6's six tabs, in vodka's order, with plain text; $gameRows: Get-GameTabRows's
     $byTab = [ordered]@{}; foreach ($t in $LmbTabOrder) { $byTab[$t] = [ordered]@{} }
     # the groups people look for first, at the top of their tabs
-    foreach ($tg in @(@('Display', 'Screen'), @('Display', 'Frame rate'), @('Graphics', 'Render resolution and upscaling'), @('Graphics', 'Frame generation'), @('Graphics', 'DLSS, FSR and XeSS extras'), @('Graphics', 'Picture'))) { $byTab[$tg[0]][$tg[1]] = New-Object System.Collections.ArrayList }
+    foreach ($tg in @(@('Display', 'Screen'), @('Display', 'Frame rate'), @('Graphics', 'Render resolution and upscaling'), @('Graphics', 'Frame generation'), @('Graphics', 'DLSS, FSR and XeSS extras'), @('Graphics', 'Picture'), @('Graphics', 'Ray-traced shadows'))) { $byTab[$tg[0]][$tg[1]] = New-Object System.Collections.ArrayList }
     # the game's own rows first: in a group both fill, Output resolution, Upscaler and its quality lead
     foreach ($r in @($gameRows)) {
         if (-not $byTab[$r.tab].Contains($r.group)) { $byTab[$r.tab][$r.group] = New-Object System.Collections.ArrayList }
@@ -219,6 +219,8 @@ $script:GamePlain = [ordered]@{
     'frame_rate'          = LmbText 'Frame-rate cap' 'The most frames a second the game aims for. Frame generation multiplies it.' @{ default = 'The game''s own'; unlimited = 'No cap' } 'Display' 'Frame rate'
     'sync_interval'       = LmbText 'V-Sync interval' 'How many screen refreshes each frame waits for. 1 is normal V-Sync, 2 halves the frame rate.' @{ default = 'The game''s own'; '1' = 'Every refresh'; '2' = 'Every 2nd refresh'; '3' = 'Every 3rd refresh'; '4' = 'Every 4th refresh' } 'Display' 'Frame rate'
     'reflex'              = LmbText 'NVIDIA Reflex' 'Less delay between your controls and the screen on NVIDIA cards. Boost also keeps the card at full speed.' @{ default = 'The game''s own'; off = 'Off'; on = 'On'; boost = 'On + Boost' } 'Display' 'Frame rate'
+    'rt_directional_shadows' = LmbText 'Ray-traced sun shadows' 'How sharp and steady the ray-traced shadows from the sun and moon are. Higher costs more frames; low is the steadiest.' @{ default = 'The game''s own'; low = 'Low'; medium = 'Medium'; high = 'High'; ultra = 'Ultra' } 'Graphics' 'Ray-traced shadows'
+    'rt_dynamic_shadows'  = LmbText 'Ray-traced shadows on moving things' 'Ray-traced shadows for cars, people and other things that move. Off stops the grainy, flickering shadows under cars.' @{ default = 'The game''s own'; off = 'Off'; on = 'On' } 'Graphics' 'Ray-traced shadows'
     'exposure'            = LmbText 'Brightness' 'Makes the whole picture brighter or darker, in steps of light (EV). 0 is unchanged.' @{ default = 'The game''s own' } 'Graphics' 'Picture'
     'gamma'               = LmbText 'Gamma' 'The game''s gamma: higher lifts the dark parts.' @{ default = 'The game''s own' } 'Graphics' 'Picture'
     'taa'                 = LmbText 'Anti-aliasing (TAA) level' 'Smooths jagged edges. The upscaler does this itself when it is on.' @{ default = 'The game''s own'; '0' = 'Level 0'; '1' = 'Level 1'; '2' = 'Level 2' } 'Graphics' 'Picture'
@@ -242,6 +244,10 @@ function Get-GameChoiceLabel([string]$v) {
     if ($GameQ.Contains($v)) { return $GameQ[$v] }
     if ($v -in 'on', 'off') { return (Get-Culture).TextInfo.ToTitleCase($v) }
     $v
+}
+$GameExtra = [ordered]@{
+    'rt_directional_shadows' = @{ label = 'Ray-traced sun shadows'; hint = 'How sharp and steady the ray-traced shadows from the sun and moon are. Higher costs more frames; low is the steadiest.'; values = @('default', 'low', 'medium', 'high', 'ultra'); choices = @{ default = 'The game''s own'; low = 'Low'; medium = 'Medium'; high = 'High'; ultra = 'Ultra' }; tab = 'Graphics'; group = 'Ray-traced shadows' }
+    'rt_dynamic_shadows'     = @{ label = 'Ray-traced shadows on moving things'; hint = 'Ray-traced shadows for cars, people and other things that move. Off stops the grainy, flickering shadows under cars.'; values = @('default', 'off', 'on'); choices = @{ default = 'The game''s own'; off = 'Off'; on = 'On' }; tab = 'Graphics'; group = 'Ray-traced shadows' }
 }
 function Get-GameTabRows([string]$b) {
     # the game's settings as Q6 rows: @{ tab; group; item } with key "game:<key>"
@@ -288,6 +294,16 @@ function Get-GameTabRows([string]$b) {
             }
             [void]$out.Add(@{ tab = $tab; group = $grp; item = $it; order = $(if ($GamePlain.Contains($k)) { @($GamePlain.Keys).IndexOf($k) } else { 1000 + $out.Count }) })
         }
+    }
+    # options LMB reads that its settings file doesn't list (and F10 doesn't show): added here
+    $seen = @{}; foreach ($r in $out) { $seen[$r.item.key] = $true }
+    $gv = Get-GameValues; $sdG = Get-ShippedDefaults 'game'
+    foreach ($e in $GameExtra.GetEnumerator()) {
+        if ($seen.ContainsKey("game:$($e.Key)")) { continue }
+        $x = $e.Value
+        $ch = @(foreach ($v in $x.values) { [ordered]@{ label = $(if ($x.choices.Contains($v)) { $x.choices[$v] } else { Get-GameChoiceLabel $v }); value = $v } })
+        $it = [ordered]@{ key = "game:$($e.Key)"; label = $x.label; choices = $ch; default = $(if ($sdG.Contains($e.Key)) { [string]$sdG[$e.Key] } else { 'default' }); hint = $x.hint; value = $(if ($gv.ContainsKey($e.Key)) { [string]$gv[$e.Key] } else { 'default' }); effect = 'live' }
+        [void]$out.Add(@{ tab = $x.tab; group = $x.group; item = $it; order = 900 + $out.Count })
     }
     # in the order above (the upscaler, then its quality, ...), then the file's
     ,@($out | Sort-Object { $_.order })
