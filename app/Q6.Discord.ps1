@@ -11,7 +11,8 @@
 $script:Dc = @{ pipe = $null; read = $null; buf = (New-Object byte[] 8192); acc = (New-Object System.Collections.Generic.List[byte])
     lastTry = [DateTime]::MinValue; sent = ''; id = ''; ready = $false; launcherStart = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); warned = $false }
 
-function Get-DiscordAppId { "$(Get-Opt $Cfg.app 'discordAppId' '')".Trim() }
+$DiscordAppIdDefault = '1583195797951094927'      # the Q6 Launcher application (public ID, not a secret)
+function Get-DiscordAppId { $v = "$(Get-Opt $Cfg.app 'discordAppId' '')".Trim(); if ($v) { $v } else { $DiscordAppIdDefault } }
 function Test-DiscordOn { [bool](Get-Opt $Cfg.app 'discord' $true) -and ((Get-DiscordAppId) -match '^\d{15,22}$') }
 
 function Close-Discord {
@@ -124,4 +125,4 @@ function Update-Discord([switch]$Force) {
     }
 }
 
-function Get-DiscordState { [ordered]@{ on = [bool](Get-Opt $Cfg.app 'discord' $true); appId = (Get-DiscordAppId); connected = [bool]($Dc.pipe -and $Dc.ready) } }
+function Get-DiscordState { [ordered]@{ on = [bool](Get-Opt $Cfg.app 'discord' $true); appId = "$(Get-Opt $Cfg.app 'discordAppId' '')".Trim(); defaultId = $DiscordAppIdDefault; connected = [bool]($Dc.pipe -and $Dc.ready) } }

@@ -562,8 +562,8 @@ function renderQ6() {
 
   const D = S.discord || {};
   const dc = tool('chat', 'Discord status', `<div class="row" style="justify-content:space-between"><div><b>Show what you're doing in Discord</b><div class="muted" style="font-size:13px">Your Discord status shows "Playing Q6 Launcher" with a timer. The Discord app must be open on this PC.</div></div><button class="switch ${D.on ? 'on' : ''}" id="dcSw"></button></div>
-    <div class="row" style="margin-top:6px;gap:8px"><input type="text" id="dcId" value="${esc(D.appId || '')}" placeholder="Discord Application ID (numbers only)" spellcheck="false" style="flex:1"><button class="btn" id="dcSave">Save</button></div>
-    <div class="muted" style="font-size:12.5px;margin-top:4px">${D.appId ? (D.connected ? 'Connected to Discord.' : (D.on ? 'Not connected yet: Q6 looks for Discord every 30 seconds.' : 'Off.')) : 'Needs the Application ID of a Discord application named Q6 Launcher (Discord Developer Portal, Applications, New Application).'}</div>`);
+    <div class="row" style="margin-top:6px;gap:8px"><input type="text" id="dcId" value="${esc(D.appId || '')}" placeholder="Blank = Q6 Launcher's own ID" title="Q6 Launcher: ${esc(D.defaultId || '')}" spellcheck="false" style="flex:1"><button class="btn" id="dcSave">Save</button></div>
+    <div class="muted" style="font-size:12.5px;margin-top:4px">${D.connected ? 'Connected to Discord.' : (D.on ? 'Not connected yet: Q6 looks for Discord every 30 seconds.' : 'Off.')}</div>`);
   g.appendChild(dc);
   $('#dcSw').onclick = () => safe(async () => { await api('prefs', { discord: !D.on }); await refresh(); renderQ6(); });
   $('#dcSave').onclick = () => safe(async () => { await api('prefs', { discordAppId: $('#dcId').value.trim() }); await refresh(); renderQ6(); toast('Saved'); });
