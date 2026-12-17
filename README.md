@@ -29,7 +29,7 @@
 - **Settings:** every launch setting of the active build with plain names and short descriptions, plus the in-game settings. Both builds share your key bindings, saves and the settings they have in common.
 - **Saves:** save profiles with their slots. Switch, create, back up, import from a folder or zip, and give each profile a nickname and a note. Your saves are backed up before every switch, update and import.
 - **Backups:** every file an update replaced, every removed mod and every saves backup, with restore, pin, delete and size limits.
-- **Discord status:** optional Rich Presence that shows Q6 and the build you're playing.
+- **Discord status:** optional Rich Presence that shows "Playing Q6 Launcher" with a timer.
 - **Tools:** shader warm-up, graphics runtime checks, shader cache clean-up and other checks.
 - **Moving from Ignition:** Q6 can bring over an existing Ignition setup (builds, mods, key binds, saves and shader cache) without changing it.
 
@@ -60,7 +60,7 @@ Q6 is a small local web app:
 - `launcher/Setup` is `Q6-Setup.exe`, the installer. It carries the app inside it and installs or updates it.
 - `setup/` holds the script-based installer (`Install Q6.bat`) that does the same job without the exe.
 
-Builds and mods are downloaded **at your request** from their authors' own GitHub releases. Q6 does not host, mirror or redistribute them. It has no telemetry and no accounts: the only network requests it makes go to GitHub, to check for and download releases of Q6 and of the builds and mods you use. The optional Discord status talks only to the Discord app on your own PC, and shows Q6 and the build you're playing.
+Builds and mods are downloaded **at your request** from their authors' own GitHub releases. Q6 does not host, mirror or redistribute them. It has no telemetry and no accounts: the only network requests it makes go to GitHub, to check for and download releases of Q6 and of the builds and mods you use. The optional Discord status talks only to the Discord app on your own PC, and shows only that you're using Q6.
 
 ### Project layout
 

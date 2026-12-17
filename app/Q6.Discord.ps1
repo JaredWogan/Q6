@@ -3,7 +3,7 @@
   Talks to the Discord app on this PC through its local pipe (discord-ipc-0 to 9). Each message is
   a frame: opcode (int32), length (int32), then UTF-8 JSON. Q6 says hello (opcode 0) with its
   Discord Application ID, then sets its activity (opcode 1, SET_ACTIVITY).
-  What it shows names only Q6 and the build: "Playing with vodka", or "In the launcher".
+  What it shows names only Q6: "Playing Q6 Launcher" with a timer (game time while a build runs).
   Nothing here may hold up the server: every step has a short timeout and errors are swallowed.
   Discord removes the presence by itself when Q6 closes (the pipe closes with it).
 #>
@@ -76,7 +76,7 @@ function Connect-Discord {
 }
 
 function Get-DiscordActivity {
-    # the presence: the build being played (with how long), or the launcher; never the game's own name
+    # the presence: "Playing Q6 Launcher" with a timer (from the game's start while a build runs); never the game or build name
     $repo = Get-Opt $Cfg.app 'updateRepo' 'JaredWogan/Q6'
     $act = [ordered]@{}
     $playing = $null
@@ -87,12 +87,10 @@ function Get-DiscordActivity {
     if ($playing) {
         $start = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         try { $start = ([DateTimeOffset]$playing.p.StartTime).ToUnixTimeSeconds() } catch {}
-        $act.details = "Playing with $($Builds[$playing.b].Long)"
-        $act.state = 'Started from Q6'
+        $act.details = 'Playing Q6 Launcher'
         $act.timestamps = [ordered]@{ start = [int64]$start }
     } else {
-        $act.details = 'In the launcher'
-        $act.state = "Choosing mods for $($Builds[(Get-ActiveBuild)].Long)"
+        $act.details = 'Playing Q6 Launcher'
         $act.timestamps = [ordered]@{ start = [int64]$Dc.launcherStart }
     }
     $img = "$(Get-Opt $Cfg.app 'discordImage' 'q6')".Trim()
