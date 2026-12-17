@@ -662,6 +662,37 @@ function Set-EmotesWheelRtB {
     [void]$bindNotes.Add('VI Emotes: controller wheel on LT + B + hold D-pad Left; LB / RB change page')
 }
 
+function Set-EmotesPageLock {
+    # Q6: one page per LB / RB press in the pad's emote wheel. A press can be seen twice (VISE's own
+    # just-pressed and the game's button state a frame later), which turned two pages at once; after a
+    # page turn that button waits until it is let go (and at least 12 frames) before it turns again.
+    $f = Join-Path $bin 'scripts\vi_emotes.luau'
+    if (-not (Test-Path -LiteralPath $f)) { return }
+    $t = [IO.File]::ReadAllText($f)
+    if ($t.Contains('Q6 page lock') -or -not $t.Contains('Q6 wheel patch: LT + B')) { return }
+    $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $edits = @(
+        @("local function wheel_input()`n", "-- Q6 page lock: frames before each pad page button may turn the page again`nlocal page_lock = {}`n`nlocal function wheel_input()`n"),
+        @("    if key_pressed(`"COMMA`") or (settings.pad_button ~= pad_prev_btn and pad_pressed(pad_prev_btn)) then`n        change_page(-1)`n    end`n",
+          "    if key_pressed(`"COMMA`") or (settings.pad_button ~= pad_prev_btn and (page_lock[pad_prev_btn] or 0) == 0 and pad_pressed(pad_prev_btn)) then`n        page_lock[pad_prev_btn] = 12`n        change_page(-1)`n    end`n"),
+        @("    if key_pressed(`"PERIOD`") or (settings.pad_button ~= pad_next_btn and pad_pressed(pad_next_btn)) then`n        change_page(1)`n    end`n",
+          "    if key_pressed(`"PERIOD`") or (settings.pad_button ~= pad_next_btn and (page_lock[pad_next_btn] or 0) == 0 and pad_pressed(pad_next_btn)) then`n        page_lock[pad_next_btn] = 12`n        change_page(1)`n    end`n    for _, b in ipairs({ `"LB`", `"RB`", `"LT`", `"RT`" }) do`n        local c = page_lock[b] or 0`n        if pad_now[b] then`n            page_lock[b] = math.max(c - 1, 2) -- held: stays locked until let go`n        elseif c > 0 then`n            page_lock[b] = c - 1`n        end`n    end`n")
+    )
+    $new = $t
+    foreach ($e in $edits) {
+        $o = $e[0] -replace "`r?`n", $nl; $n = $e[1] -replace "`r?`n", $nl
+        $at = $new.IndexOf($o, [StringComparison]::Ordinal)
+        if ($at -lt 0 -or $new.IndexOf($o, $at + 1, [StringComparison]::Ordinal) -ge 0) {
+            Log "  VI Emotes: page lock not applied (script changed): $(($o -split "`r?`n")[0].Trim())"
+            return
+        }
+        $new = $new.Substring(0, $at) + $n + $new.Substring($at + $o.Length)
+    }
+    Backup-File $f
+    [IO.File]::WriteAllText($f, $new, $utf8)
+    [void]$bindNotes.Add('VI Emotes: LB / RB turn one page per press')
+}
+
 function Set-EmotesPatch5 {
     # IgnitionSync's fifth patch for VI Emotes 1.0 (after Set-EmotesPatch4), again after every update:
     #  - the controller's wheel is RB + X, then hold D-pad Right (RB + LT + X aimed the gun); RB + X held
@@ -855,6 +886,7 @@ function Apply-Binds {
     if ((Test-Path -LiteralPath (Join-Path $binMods 'sixm.dll')) -and $env:LOCALAPPDATA) { Set-SixmBinds; Set-SixmStoryStart; Set-SixmNoAutoBrowser }
     Set-Emotes11
     Set-EmotesWheelRtB
+    Set-EmotesPageLock
     Set-EmotesBinds
     Set-EmotesParty
     Set-EmotesCrowd
