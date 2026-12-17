@@ -622,7 +622,7 @@ function Set-EmotesWheelRtB {
     $f = Join-Path $bin 'scripts\vi_emotes.luau'
     if (-not (Test-Path -LiteralPath $f)) { return }
     $t = [IO.File]::ReadAllText($f)
-    if ($t.Contains('Q6 wheel patch: LT + B') -or -not $t.Contains('IgnitionSync 1.1 patch:')) { return }
+    if ($t.Contains('Q6 wheel patch: LT + B') -or $t.Contains('Q6 wheel patch: LT + Y') -or -not $t.Contains('IgnitionSync 1.1 patch:')) { return }
     $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
     $hold = "    call(`"PAD::DISABLE_CONTROL_ACTION`", `"i32,u32,b->`", 0, 0x07CE1E61, false) -- attack`n    if btn == `"B`" or table.find(mods, `"B`") then`n        call(`"PAD::DISABLE_CONTROL_ACTION`", `"i32,u32,b->`", 0, 0xD9D0E1C0, false) -- jump (larp's B)`n        call(`"PAD::DISABLE_CONTROL_ACTION`", `"i32,u32,b->`", 0, 0xE30CD707, false) -- reload`n    end"
     $head = "-- Q6 wheel patch: LT + B (L2 + Circle), then hold D-pad LEFT opens the wheel on the pad instead`n-- (it stays open while LT or D-pad LEFT is down; let go to play; LB / RB change page). LT + B held:`n-- B doesn't jump and the gun doesn't fire.`n"
@@ -662,6 +662,36 @@ function Set-EmotesWheelRtB {
     [void]$bindNotes.Add('VI Emotes: controller wheel on LT + B + hold D-pad Left; LB / RB change page')
 }
 
+function Set-EmotesWheelLtY {
+    # Q6: the pad's emote wheel is LT + Y (L2 + Triangle), then hold D-pad Left (Jared's final pick).
+    # Goes on top of Set-EmotesWheelRtB (LT + B), again after every update; a saved LT + B moves over.
+    $f = Join-Path $bin 'scripts\vi_emotes.luau'
+    if (-not (Test-Path -LiteralPath $f)) { return }
+    $t = [IO.File]::ReadAllText($f)
+    if ($t.Contains('Q6 wheel patch: LT + Y') -or -not $t.Contains('Q6 wheel patch: LT + B')) { return }
+    $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $edits = @(
+        @("-- Q6 wheel patch: LT + B (L2 + Circle), then hold D-pad LEFT opens the wheel on the pad instead`n-- (it stays open while LT or D-pad LEFT is down; let go to play; LB / RB change page). LT + B held:`n-- B doesn't jump and the gun doesn't fire.`n",
+          "-- Q6 wheel patch: LT + Y (L2 + Triangle), then hold D-pad LEFT opens the wheel on the pad instead`n-- (it stays open while LT or D-pad LEFT is down; let go to play; LB / RB change page). LT + Y held:`n-- the gun doesn't fire.`n"),
+        @('    pad_button = "LT+B+DPAD_LEFT",', '    pad_button = "LT+Y+DPAD_LEFT",'),
+        @('    ["LT+B+DPAD_LEFT"] = "LT + B + hold D-Pad Left",', "    [`"LT+B+DPAD_LEFT`"] = `"LT + B + hold D-Pad Left`",`n    [`"LT+Y+DPAD_LEFT`"] = `"LT + Y + hold D-Pad Left`","),
+        @('or old_pad == "RT+B+DPAD_LEFT" then', 'or old_pad == "RT+B+DPAD_LEFT" or old_pad == "LT+B+DPAD_LEFT" then')
+    )
+    $new = $t
+    foreach ($e in $edits) {
+        $o = $e[0] -replace "`r?`n", $nl; $n = $e[1] -replace "`r?`n", $nl
+        $at = $new.IndexOf($o, [StringComparison]::Ordinal)
+        if ($at -lt 0 -or $new.IndexOf($o, $at + 1, [StringComparison]::Ordinal) -ge 0) {
+            Log "  VI Emotes: LT + Y wheel patch not applied (script changed): $(($o -split "`r?`n")[0].Trim())"
+            return
+        }
+        $new = $new.Substring(0, $at) + $n + $new.Substring($at + $o.Length)
+    }
+    Backup-File $f
+    [IO.File]::WriteAllText($f, $new, $utf8)
+    [void]$bindNotes.Add('VI Emotes: controller wheel on LT + Y + hold D-pad Left')
+}
+
 function Set-EmotesPageLock {
     # Q6: one page per LB / RB press in the pad's emote wheel. A press can be seen twice (VISE's own
     # just-pressed and the game's button state a frame later), which turned two pages at once; after a
@@ -669,7 +699,7 @@ function Set-EmotesPageLock {
     $f = Join-Path $bin 'scripts\vi_emotes.luau'
     if (-not (Test-Path -LiteralPath $f)) { return }
     $t = [IO.File]::ReadAllText($f)
-    if ($t.Contains('Q6 page lock') -or -not $t.Contains('Q6 wheel patch: LT + B')) { return }
+    if ($t.Contains('Q6 page lock') -or -not ($t.Contains('Q6 wheel patch: LT + B') -or $t.Contains('Q6 wheel patch: LT + Y'))) { return }
     $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
     $edits = @(
         @("local function wheel_input()`n", "-- Q6 page lock: frames before each pad page button may turn the page again`nlocal page_lock = {}`n`nlocal function wheel_input()`n"),
@@ -886,6 +916,7 @@ function Apply-Binds {
     if ((Test-Path -LiteralPath (Join-Path $binMods 'sixm.dll')) -and $env:LOCALAPPDATA) { Set-SixmBinds; Set-SixmStoryStart; Set-SixmNoAutoBrowser }
     Set-Emotes11
     Set-EmotesWheelRtB
+    Set-EmotesWheelLtY
     Set-EmotesPageLock
     Set-EmotesBinds
     Set-EmotesParty
