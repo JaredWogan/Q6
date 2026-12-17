@@ -130,7 +130,7 @@ function Remove-Backup([string]$id) {
 function Get-BackupLimits {
     [ordered]@{
         keep = [int](Get-Opt $Cfg.app 'backupKeep' 30)          # 0 = no limit
-        maxGB = [double](Get-Opt $Cfg.app 'backupMaxGB' 20)     # 0 = no limit
+        maxGB = [double](Get-Opt $Cfg.app 'backupMaxGB' 1)      # 0 = no limit
         auto = [bool](Get-Opt $Cfg.app 'backupAuto' $true)
         switchSaves = [bool](Get-Opt $Cfg.app 'backupOnSwitch' $true)
         updateSaves = [bool](Get-Opt $Cfg.app 'backupOnUpdate' $true)

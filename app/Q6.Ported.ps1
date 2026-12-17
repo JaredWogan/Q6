@@ -614,38 +614,52 @@ function Set-Emotes11 {
 }
 
 function Set-EmotesWheelRtB {
-    # Q6: the pad's emote wheel is RT + B (R2 + Circle), then hold D-pad Left (Jared's pick; it was
-    # RB + X + D-pad Right). Goes on top of Set-Emotes11, again after every update; a saved
-    # RB + X + D-pad Right moves over, a button picked in its own menu stays. While RT + B are down,
-    # B doesn't jump, melee or reload and RT doesn't fire.
+    # Q6: the pad's emote wheel is LT + B (L2 + Circle), then hold D-pad Left (Jared's pick; it was
+    # RB + X + D-pad Right, then RT + B for a moment). Goes on top of Set-Emotes11, again after every
+    # update; a saved earlier combo moves over, a button picked in its own menu stays. While LT + B are
+    # down, B doesn't jump, melee or reload and the gun doesn't fire. LB / RB always change the page
+    # while the wheel is open (the combo uses no bumper).
     $f = Join-Path $bin 'scripts\vi_emotes.luau'
     if (-not (Test-Path -LiteralPath $f)) { return }
     $t = [IO.File]::ReadAllText($f)
-    if ($t.Contains('Q6 wheel patch: RT + B') -or -not $t.Contains('IgnitionSync 1.1 patch:')) { return }
+    if ($t.Contains('Q6 wheel patch: LT + B') -or -not $t.Contains('IgnitionSync 1.1 patch:')) { return }
     $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $edits = @(
-        @('-- VISE menu: Insert > Extensions & Custom Menus > VI Emotes.',
-          "-- Q6 wheel patch: RT + B (R2 + Circle), then hold D-pad LEFT opens the wheel on the pad instead`n-- (it stays open while RT or D-pad LEFT is down; let go to play). RT + B held: B doesn't jump`n-- and RT doesn't fire.`n-- VISE menu: Insert > Extensions & Custom Menus > VI Emotes."),
-        @('    pad_button = "RB+X+DPAD_RIGHT",', '    pad_button = "RT+B+DPAD_LEFT",'),
-        @('    ["RB+X+DPAD_RIGHT"] = "RB + X + hold D-Pad Right",', "    [`"RB+X+DPAD_RIGHT`"] = `"RB + X + hold D-Pad Right`",`n    [`"RT+B+DPAD_LEFT`"] = `"RT + B + hold D-Pad Left`","),
-        @('or old_pad == "RB+LT+X" then', 'or old_pad == "RB+LT+X" or old_pad == "RB+X+DPAD_RIGHT" then'),
-        @("    X = 0xD9D0E1C0,  -- jump`n", "    X = 0xD9D0E1C0,  -- jump`n    B = 0xB2F377E8,  -- melee`n"),
-        @('    call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, 0x07CE1E61, false) -- attack',
-          "    call(`"PAD::DISABLE_CONTROL_ACTION`", `"i32,u32,b->`", 0, 0x07CE1E61, false) -- attack`n    if btn == `"B`" or table.find(mods, `"B`") then`n        call(`"PAD::DISABLE_CONTROL_ACTION`", `"i32,u32,b->`", 0, 0xD9D0E1C0, false) -- jump (larp's B)`n        call(`"PAD::DISABLE_CONTROL_ACTION`", `"i32,u32,b->`", 0, 0xE30CD707, false) -- reload`n    end")
-    )
+    $hold = "    call(`"PAD::DISABLE_CONTROL_ACTION`", `"i32,u32,b->`", 0, 0x07CE1E61, false) -- attack`n    if btn == `"B`" or table.find(mods, `"B`") then`n        call(`"PAD::DISABLE_CONTROL_ACTION`", `"i32,u32,b->`", 0, 0xD9D0E1C0, false) -- jump (larp's B)`n        call(`"PAD::DISABLE_CONTROL_ACTION`", `"i32,u32,b->`", 0, 0xE30CD707, false) -- reload`n    end"
+    $head = "-- Q6 wheel patch: LT + B (L2 + Circle), then hold D-pad LEFT opens the wheel on the pad instead`n-- (it stays open while LT or D-pad LEFT is down; let go to play; LB / RB change page). LT + B held:`n-- B doesn't jump and the gun doesn't fire.`n"
+    if ($t.Contains('Q6 wheel patch: RT + B')) {
+        # the RT + B version of this patch: moved to LT + B
+        $edits = @(
+            @("-- Q6 wheel patch: RT + B (R2 + Circle), then hold D-pad LEFT opens the wheel on the pad instead`n-- (it stays open while RT or D-pad LEFT is down; let go to play). RT + B held: B doesn't jump`n-- and RT doesn't fire.`n", $head),
+            @('    pad_button = "RT+B+DPAD_LEFT",', '    pad_button = "LT+B+DPAD_LEFT",'),
+            @('    ["RT+B+DPAD_LEFT"] = "RT + B + hold D-Pad Left",', "    [`"RT+B+DPAD_LEFT`"] = `"RT + B + hold D-Pad Left`",`n    [`"LT+B+DPAD_LEFT`"] = `"LT + B + hold D-Pad Left`","),
+            @('or old_pad == "RB+X+DPAD_RIGHT" then', 'or old_pad == "RB+X+DPAD_RIGHT" or old_pad == "RT+B+DPAD_LEFT" then'),
+            @("    B = 0xB2F377E8,  -- melee`n", "    B = 0xB2F377E8,  -- melee`n    LT = 0xF84FA74F, -- aim`n")
+        )
+    } else {
+        $edits = @(
+            @("-- VISE menu: Insert > Extensions & Custom Menus > VI Emotes.", ($head + "-- VISE menu: Insert > Extensions & Custom Menus > VI Emotes.")),
+            @('    pad_button = "RB+X+DPAD_RIGHT",', '    pad_button = "LT+B+DPAD_LEFT",'),
+            @('    ["RB+X+DPAD_RIGHT"] = "RB + X + hold D-Pad Right",', "    [`"RB+X+DPAD_RIGHT`"] = `"RB + X + hold D-Pad Right`",`n    [`"LT+B+DPAD_LEFT`"] = `"LT + B + hold D-Pad Left`","),
+            @('or old_pad == "RB+LT+X" then', 'or old_pad == "RB+LT+X" or old_pad == "RB+X+DPAD_RIGHT" or old_pad == "RT+B+DPAD_LEFT" then'),
+            @("    X = 0xD9D0E1C0,  -- jump`n", "    X = 0xD9D0E1C0,  -- jump`n    B = 0xB2F377E8,  -- melee`n    LT = 0xF84FA74F, -- aim`n"),
+            @('    call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, 0x07CE1E61, false) -- attack', $hold)
+        )
+    }
     $new = $t
     foreach ($e in $edits) {
         $o = $e[0] -replace "`r?`n", $nl; $n = $e[1] -replace "`r?`n", $nl
         $at = $new.IndexOf($o, [StringComparison]::Ordinal)
         if ($at -lt 0 -or $new.IndexOf($o, $at + 1, [StringComparison]::Ordinal) -ge 0) {
-            Log "  VI Emotes: RT + B wheel patch not applied (script changed): $(($o -split "`r?`n")[0].Trim())"
+            Log "  VI Emotes: LT + B wheel patch not applied (script changed): $(($o -split "`r?`n")[0].Trim())"
             return
         }
         $new = $new.Substring(0, $at) + $n + $new.Substring($at + $o.Length)
     }
+    # the bumpers change page while the wheel is open (the RB + X combo held RB, so they were kept off then)
+    $new = $new.Replace(' and not combo_live and pad_pressed(', ' and pad_pressed(')
     Backup-File $f
     [IO.File]::WriteAllText($f, $new, $utf8)
-    [void]$bindNotes.Add('VI Emotes: controller wheel on RT + B + hold D-pad Left')
+    [void]$bindNotes.Add('VI Emotes: controller wheel on LT + B + hold D-pad Left; LB / RB change page')
 }
 
 function Set-EmotesPatch5 {

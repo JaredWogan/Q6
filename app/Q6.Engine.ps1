@@ -342,8 +342,8 @@ $script:PartInfo = [ordered]@{
     sixm = @{ Title = 'SixM'; Kind = 'Multiplayer'; Desc = 'Join servers and play together. Server browser: Home or LB + D-pad Down.'
               Patches = @('Server browser on Home / LB + D-pad Down, console End, player list RB + Y (F8 / F9 are the build''s, RB + Down is Menyoo''s)', 'Starts in story mode with your own saves', 'Its server browser doesn''t pop up by itself at start', 'Ride is H only (RB + D-pad Right is in the emote wheel''s combo)')
               Files = @('bin\mods\sixm.dll', 'bin\mods\sixm_host.dll') }
-    emotes = @{ Title = 'VI Emotes'; Kind = 'Emotes'; Desc = 'A 115-emote wheel with music, walking emotes and NPCs that dance with you. Hold U, or RT + B + hold D-pad Left.'
-              Patches = @('Wheel on U, or RT + B + hold D-pad Left on the pad', 'A quick press, Space, Backspace or A / B / X stops an emote', 'Nearby NPCs join, new ones keep joining, busier streets while they dance', 'Its pose engine or Kerosene''s body shape: switch below')
+    emotes = @{ Title = 'VI Emotes'; Kind = 'Emotes'; Desc = 'A 115-emote wheel with music, walking emotes and NPCs that dance with you. Hold U, or LT + B + hold D-pad Left.'
+              Patches = @('Wheel on U, or LT + B + hold D-pad Left on the pad', 'A quick press, Space, Backspace or A / B / X stops an emote', 'Nearby NPCs join, new ones keep joining, busier streets while they dance', 'Its pose engine or Kerosene''s body shape: switch below')
               Files = @('bin\plugins\vi-emotes-pose.asi', 'bin\scripts\vi_emotes.luau') }
 }
 $script:ModOrder = @('vise', 'kerosene', 'menyoo', 'radio', 'weather', 'achievements', 'sixm', 'emotes')
