@@ -613,6 +613,41 @@ function Set-Emotes11 {
     [void]$bindNotes.Add('VI Emotes: emote wheel on U, or RB + X + hold D-pad Right; Space, Backspace or pad A / B stop an emote')
 }
 
+function Set-EmotesWheelRtB {
+    # Q6: the pad's emote wheel is RT + B (R2 + Circle), then hold D-pad Left (Jared's pick; it was
+    # RB + X + D-pad Right). Goes on top of Set-Emotes11, again after every update; a saved
+    # RB + X + D-pad Right moves over, a button picked in its own menu stays. While RT + B are down,
+    # B doesn't jump, melee or reload and RT doesn't fire.
+    $f = Join-Path $bin 'scripts\vi_emotes.luau'
+    if (-not (Test-Path -LiteralPath $f)) { return }
+    $t = [IO.File]::ReadAllText($f)
+    if ($t.Contains('Q6 wheel patch: RT + B') -or -not $t.Contains('IgnitionSync 1.1 patch:')) { return }
+    $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $edits = @(
+        @('-- VISE menu: Insert > Extensions & Custom Menus > VI Emotes.',
+          "-- Q6 wheel patch: RT + B (R2 + Circle), then hold D-pad LEFT opens the wheel on the pad instead`n-- (it stays open while RT or D-pad LEFT is down; let go to play). RT + B held: B doesn't jump`n-- and RT doesn't fire.`n-- VISE menu: Insert > Extensions & Custom Menus > VI Emotes."),
+        @('    pad_button = "RB+X+DPAD_RIGHT",', '    pad_button = "RT+B+DPAD_LEFT",'),
+        @('    ["RB+X+DPAD_RIGHT"] = "RB + X + hold D-Pad Right",', "    [`"RB+X+DPAD_RIGHT`"] = `"RB + X + hold D-Pad Right`",`n    [`"RT+B+DPAD_LEFT`"] = `"RT + B + hold D-Pad Left`","),
+        @('or old_pad == "RB+LT+X" then', 'or old_pad == "RB+LT+X" or old_pad == "RB+X+DPAD_RIGHT" then'),
+        @("    X = 0xD9D0E1C0,  -- jump`n", "    X = 0xD9D0E1C0,  -- jump`n    B = 0xB2F377E8,  -- melee`n"),
+        @('    call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, 0x07CE1E61, false) -- attack',
+          "    call(`"PAD::DISABLE_CONTROL_ACTION`", `"i32,u32,b->`", 0, 0x07CE1E61, false) -- attack`n    if btn == `"B`" or table.find(mods, `"B`") then`n        call(`"PAD::DISABLE_CONTROL_ACTION`", `"i32,u32,b->`", 0, 0xD9D0E1C0, false) -- jump (larp's B)`n        call(`"PAD::DISABLE_CONTROL_ACTION`", `"i32,u32,b->`", 0, 0xE30CD707, false) -- reload`n    end")
+    )
+    $new = $t
+    foreach ($e in $edits) {
+        $o = $e[0] -replace "`r?`n", $nl; $n = $e[1] -replace "`r?`n", $nl
+        $at = $new.IndexOf($o, [StringComparison]::Ordinal)
+        if ($at -lt 0 -or $new.IndexOf($o, $at + 1, [StringComparison]::Ordinal) -ge 0) {
+            Log "  VI Emotes: RT + B wheel patch not applied (script changed): $(($o -split "`r?`n")[0].Trim())"
+            return
+        }
+        $new = $new.Substring(0, $at) + $n + $new.Substring($at + $o.Length)
+    }
+    Backup-File $f
+    [IO.File]::WriteAllText($f, $new, $utf8)
+    [void]$bindNotes.Add('VI Emotes: controller wheel on RT + B + hold D-pad Left')
+}
+
 function Set-EmotesPatch5 {
     # IgnitionSync's fifth patch for VI Emotes 1.0 (after Set-EmotesPatch4), again after every update:
     #  - the controller's wheel is RB + X, then hold D-pad Right (RB + LT + X aimed the gun); RB + X held
@@ -805,6 +840,7 @@ function Apply-Binds {
     }
     if ((Test-Path -LiteralPath (Join-Path $binMods 'sixm.dll')) -and $env:LOCALAPPDATA) { Set-SixmBinds; Set-SixmStoryStart; Set-SixmNoAutoBrowser }
     Set-Emotes11
+    Set-EmotesWheelRtB
     Set-EmotesBinds
     Set-EmotesParty
     Set-EmotesCrowd
