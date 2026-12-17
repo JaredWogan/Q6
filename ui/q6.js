@@ -489,6 +489,7 @@ const ico = {
   folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   link: '<svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
   up: '<svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
+  chat: '<svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h.01M12 10h.01M16 10h.01"/></svg>',
   star: '<svg viewBox="0 0 24 24"><path d="m12 3 2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg>'
 };
 function tool(icon, title, body) { return h(`<div class="card tool"><div class="t-head"><div class="t-ico">${ico[icon]}</div><h3>${esc(title)}</h3></div>${body}</div>`); }
@@ -558,6 +559,14 @@ function renderQ6() {
   g.appendChild(up);
   $('#auSw').onclick = () => safe(async () => { await api('prefs', { autoUpdate: !S.autoUpdate }); await refresh(); renderQ6(); });
   $('#q6Up').onclick = () => safe(() => startJob('q6update'));
+
+  const D = S.discord || {};
+  const dc = tool('chat', 'Discord status', `<div class="row" style="justify-content:space-between"><div><b>Show what you're doing in Discord</b><div class="muted" style="font-size:13px">Your Discord status shows Q6 with "Playing with vodka" (or LMB) and a timer, or "In the launcher". The Discord app must be open on this PC.</div></div><button class="switch ${D.on ? 'on' : ''}" id="dcSw"></button></div>
+    <div class="row" style="margin-top:6px;gap:8px"><input type="text" id="dcId" value="${esc(D.appId || '')}" placeholder="Discord Application ID (numbers only)" spellcheck="false" style="flex:1"><button class="btn" id="dcSave">Save</button></div>
+    <div class="muted" style="font-size:12.5px;margin-top:4px">${D.appId ? (D.connected ? 'Connected to Discord.' : (D.on ? 'Not connected yet: Q6 looks for Discord every 30 seconds.' : 'Off.')) : 'Needs the Application ID of a Discord application named Q6 (Discord Developer Portal, Applications, New Application).'}</div>`);
+  g.appendChild(dc);
+  $('#dcSw').onclick = () => safe(async () => { await api('prefs', { discord: !D.on }); await refresh(); renderQ6(); });
+  $('#dcSave').onclick = () => safe(async () => { await api('prefs', { discordAppId: $('#dcId').value.trim() }); await refresh(); renderQ6(); toast('Saved'); });
 
   const sc = tool('link', 'Shortcuts', `<p>Start Q6 from the desktop or the Start menu.</p><div class="row"><button class="btn" data-sc="desktop">${S.shortcut.desktop ? 'Desktop shortcut made: make again' : 'Add a desktop shortcut'}</button><button class="btn" data-sc="start">${S.shortcut.start ? 'In the Start menu: make again' : 'Add to the Start menu'}</button></div>`);
   g.appendChild(sc);

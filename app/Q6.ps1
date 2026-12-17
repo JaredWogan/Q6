@@ -13,6 +13,7 @@ if (-not $Root) { $Root = Split-Path -Parent $here }
 Initialize-Q6 $Root
 . (Join-Path $here 'Q6.Settings.ps1')
 . (Join-Path $here 'Q6.Launch.ps1')
+. (Join-Path $here 'Q6.Discord.ps1')
 $ErrorActionPreference = 'Stop'
 
 $serverFile = Join-Path $P.Run 'server.json'
@@ -113,7 +114,7 @@ function Get-State {
         running = ($running -gt 0); progress = (Read-Progress); job = (Get-Job); updates = $upd; checked = $cache['_checked']
         autoUpdate = [bool](Get-Opt $Cfg.app 'autoUpdate' $true); saveProfile = (Get-Opt $Cfg.app 'saveProfile' 'Main')
         paths = $P; pathOverrides = $Cfg.paths; shortcut = [ordered]@{ desktop = (Test-Q6Shortcut 'desktop'); start = (Test-Q6Shortcut 'start') }; shortcutAsked = [bool](Get-Opt $Cfg.app 'shortcutAsked' $false)
-        lastPlay = (Get-Opt $Cfg.app 'lastPlay' $null); updateRepo = (Get-Opt $Cfg.app 'updateRepo' 'JaredWogan/Q6')
+        lastPlay = (Get-Opt $Cfg.app 'lastPlay' $null); discord = (Get-DiscordState); updateRepo = (Get-Opt $Cfg.app 'updateRepo' 'JaredWogan/Q6')
     }
 }
 function Get-SettingsPayload([string]$b) {
@@ -231,7 +232,13 @@ function Invoke-Api([string]$path, $body) {
         '/api/mod/remove' { return Start-Q6Job 'removemod' 'Removing a mod' @{ build = $b; part = $body.part } }
         '/api/mod/targets' { return @{ targets = $CustomTargets } }
         '/api/shortcut' { $l = New-Q6Shortcut (Get-Opt $body 'where' 'desktop'); return @{ path = $l } }
-        '/api/prefs' { foreach ($k in 'autoUpdate', 'updateRepo', 'winW', 'winH', 'shortcutAsked') { if ($body.Contains($k)) { $Cfg.app[$k] = $body[$k] } }; Save-Q6Config; return Get-State }
+        '/api/prefs' {
+            foreach ($k in 'autoUpdate', 'updateRepo', 'winW', 'winH', 'shortcutAsked', 'discord', 'discordAppId') { if ($body.Contains($k)) { $Cfg.app[$k] = $body[$k] } }
+            if ($body.Contains('discordAppId')) { $Cfg.app.discordAppId = ("$($body.discordAppId)" -replace '\D', '') }
+            Save-Q6Config
+            if ($body.Contains('discord') -or $body.Contains('discordAppId')) { Update-Discord -Force }
+            return Get-State
+        }
         '/api/paths' {
             # where Q6 keeps things (blank = inside the install folder); moving existing folders is up to you
             foreach ($k in 'builds', 'data', 'cache', 'saves', 'backups', 'temp') { if ($body.Contains($k)) { if ("$($body[$k])".Trim()) { $Cfg.paths[$k] = "$($body[$k])".Trim() } else { $Cfg.paths.Remove($k) } } }
@@ -316,6 +323,7 @@ try {
                 if ($now) { try { [void](Set-GameWindowIcon) } catch {} }      # a window it made later (or a game started elsewhere)
                 if ($script:gameWasRunning -and -not $now) { try { $c = Sync-BuildLogs; Log "  game closed: $c log(s) copied into LOGS" } catch {} }
                 $script:gameWasRunning = $now
+                Update-Discord      # Discord Rich Presence: what Q6 is doing (if it is on and Discord runs)
             }
             # the window is gone (no heartbeat for 12 s after it first spoke, or none within 90 s of the start)
             $quiet = ((Get-Date) - $lastBeat).TotalSeconds
