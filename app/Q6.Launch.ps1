@@ -1,0 +1,398 @@
+<#
+  Q6.Launch.ps1: Play, the Tools page (shader warm-up, runtimes, NVIDIA shader heap, shader cache,
+  checks), the save manager and shortcuts.
+#>
+
+function Get-WeatherModOn {
+    $dll = Join-Path $binMods 'VarIableWeather.dll'
+    if (-not (Test-Path -LiteralPath $dll)) { return $false }
+    $ini = Join-Path $binMods 'VarIableWeather.ini'
+    -not ((Test-Path -LiteralPath $ini) -and [regex]::IsMatch([IO.File]::ReadAllText($ini), '(?m)^[ \t]*enabled[ \t]*=[ \t]*0\b'))
+}
+function Get-BindingsFile {
+    # one key-binding file for both builds, in SAVES (made from the build's own once)
+    $f = Join-Path $P.Data 'bindings.ini'
+    if (-not (Test-Path -LiteralPath $f)) {
+        foreach ($c in @((Join-Path (Get-BuildRoot 'lmb') 'bindings.ini'), (Join-Path (Get-BuildBin 'vodka') 'bindings.ini'))) { if (Test-Path -LiteralPath $c) { Copy-Item -LiteralPath $c -Destination $f; break } }
+    }
+    if (Test-Path -LiteralPath $f) { $f } else { $null }
+}
+function Get-ProgressFile { Join-Path $P.Run 'progress.txt' }
+function Read-Progress {
+    # LARP_PRECOMPILE_PROGRESS: what <tab> done <tab> total <tab> rate <tab> seconds left <tab> ended
+    $f = Get-ProgressFile
+    if (-not (Test-Path -LiteralPath $f)) { return $null }
+    try { $t = [IO.File]::ReadAllText($f).Trim() } catch { return $null }
+    if (-not $t) { return $null }
+    $a = $t -split "`t"
+    [ordered]@{ what = $a[0]; done = [int64]("0" + ($a[1] -replace '\D')); total = [int64]("0" + ($a[2] -replace '\D')); rate = $(if ($a.Count -gt 3) { $a[3] }); left = $(if ($a.Count -gt 4) { $a[4] }); ended = ($a.Count -gt 5 -and $a[5] -eq '1'); at = (Get-Item -LiteralPath $f).LastWriteTimeUtc.ToString('o') }
+}
+function Get-GameProcess([string]$b) {
+    # only vodka*/larp* processes are looked at (reading every process's path is slow on Windows)
+    $root = Get-BuildRoot $b
+    @(Get-Process -Name 'vodka*', 'larp*' -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -and $_.Path -like "$root\*" } catch { $false } })
+}
+function Set-GameWindowIcon {
+    # the game's window gets the game icon (assets\game.ico, if you add one; not included) on its title bar and
+    # taskbar button, in place of the plain app icon: set on each new game window Q6 sees
+    if (-not $IsWin) { return 0 }
+    $ico = Join-Path $P.Assets 'game.ico'
+    if (-not (Test-Path -LiteralPath $ico)) { return 0 }
+    if (-not ('Q6.WinIcon' -as [type])) {
+        Add-Type -Namespace Q6 -Name WinIcon -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadImage(IntPtr hinst, string name, uint type, int cx, int cy, uint load);
+[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+[DllImport("user32.dll", EntryPoint = "SetClassLongPtrW")] public static extern IntPtr SetClassLongPtr(IntPtr hwnd, int index, IntPtr value);
+[DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+[DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+'@
+    }
+    if (-not $script:gameIcons) {
+        $big = [Q6.WinIcon]::LoadImage([IntPtr]::Zero, $ico, 1, [Q6.WinIcon]::GetSystemMetrics(11), [Q6.WinIcon]::GetSystemMetrics(12), 0x10)
+        $small = [Q6.WinIcon]::LoadImage([IntPtr]::Zero, $ico, 1, [Q6.WinIcon]::GetSystemMetrics(49), [Q6.WinIcon]::GetSystemMetrics(50), 0x10)
+        if ($big -eq [IntPtr]::Zero) { return 0 }
+        $script:gameIcons = @{ big = $big; small = $small }
+        $script:iconDone = @{}
+    }
+    $n = 0
+    foreach ($pr in @(Get-Process -Name 'game_scarlett_master*', 'vodka*', 'larp*' -ErrorAction SilentlyContinue)) {
+        $h = $pr.MainWindowHandle
+        if ($h -eq [IntPtr]::Zero -or $script:iconDone.ContainsKey([string]$h)) { continue }
+        [void][Q6.WinIcon]::SendMessage($h, 0x80, [IntPtr]1, $gameIcons.big)       # WM_SETICON, ICON_BIG
+        [void][Q6.WinIcon]::SendMessage($h, 0x80, [IntPtr]0, $gameIcons.small)     # ICON_SMALL
+        [void][Q6.WinIcon]::SetClassLongPtr($h, -14, $gameIcons.big)              # GCLP_HICON (the taskbar's)
+        [void][Q6.WinIcon]::SetClassLongPtr($h, -34, $gameIcons.small)            # GCLP_HICONSM
+        $script:iconDone[[string]$h] = $true; $n++
+        Log "  game window icon set ($($pr.ProcessName), window $h)"
+    }
+    $n
+}
+function Sync-BuildLogs {
+    # vodka, LMB and their mods write logs beside themselves (vise.log, RTXMFG-*.log, launcher.log, ...)
+    # and the game writes crash logs into SAVES: a copy of each lands in LOGS\vodka, LOGS\lmb, LOGS\game
+    $n = 0
+    $sets = @()
+    foreach ($b in $Builds.Keys) { $sets += , @((Get-BuildRoot $b), (Join-Path $P.Logs $b), '*.log', $true) }
+    $sets += , @($P.Data, (Join-Path $P.Logs 'game'), '*.log', $false)
+    $sets += , @((Join-Path $P.Data $TitleId), (Join-Path $P.Logs 'game'), '*.log', $false)
+    $sets += , @((Join-Path $P.Data "$TitleId\temp"), (Join-Path $P.Logs 'game\crashes'), '*.log', $false)
+    foreach ($s in $sets) {
+        $src = $s[0]; if (-not (Test-Path -LiteralPath $src)) { continue }
+        $opt = if ($s[3]) { [IO.SearchOption]::AllDirectories } else { [IO.SearchOption]::TopDirectoryOnly }
+        try { $files = [IO.Directory]::GetFiles($src, $s[2], $opt) } catch { continue }
+        foreach ($f in $files) {
+            try {
+                $fi = New-Object IO.FileInfo $f
+                if ($fi.Length -gt 64MB) { continue }
+                $dst = Join-Path $s[1] $f.Substring($src.Length).TrimStart('\', '/')
+                if ((Test-Path -LiteralPath $dst) -and (Get-Item -LiteralPath $dst).LastWriteTimeUtc -ge $fi.LastWriteTimeUtc) { continue }
+                $dd = Split-Path -Parent $dst; if (-not (Test-Path -LiteralPath $dd)) { New-Item -ItemType Directory -Force -Path $dd | Out-Null }
+                # shared read: the game may still have it open
+                $in = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite, Delete')
+                try { $out = [IO.File]::Create($dst); try { $in.CopyTo($out) } finally { $out.Dispose() } } finally { $in.Dispose() }
+                (Get-Item -LiteralPath $dst).LastWriteTimeUtc = $fi.LastWriteTimeUtc
+                $n++
+            } catch {}
+        }
+    }
+    $n
+}
+function Start-Hidden([string]$exe, [string]$argLine, [string]$logPath, [hashtable]$vars, [string]$cwd) {
+    # a program with no window, its output into a log, with its own environment (not the server's)
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $env:ComSpec; if (-not $psi.FileName) { $psi.FileName = 'cmd.exe' }
+    $psi.Arguments = '/d /c ""' + $exe + '" ' + $argLine + ' > "' + $logPath + '" 2>&1"'
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.WorkingDirectory = $cwd
+    if ($vars) { foreach ($k in $vars.Keys) { if ($null -eq $vars[$k] -or "$($vars[$k])" -eq '') { [void]$psi.EnvironmentVariables.Remove($k) } else { $psi.EnvironmentVariables[$k] = "$($vars[$k])" } } }
+    [System.Diagnostics.Process]::Start($psi)
+}
+function Q([string]$s) { '"' + $s + '"' }
+
+function Start-Q6Game {
+    $b = Get-ActiveBuild
+    Use-Build $b
+    $game = Get-GameDir
+    if (-not $game) { throw 'Pick the game folder first (Settings > Q6).' }
+    if (-not (Test-BuildInstalled $b)) { throw "$($Builds[$b].Long) isn't installed yet: install it on the Play page." }
+    if ((Get-GameProcess 'vodka').Count -or (Get-GameProcess 'lmb').Count) { throw 'The game is already running.' }
+    try { Use-ShippedDefaults $b; Use-Build $b } catch { Log "  shipped defaults: $($_.Exception.Message)" }
+    $pf = Get-ProgressFile; Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue
+    $weather = (Get-WeatherModOn) -and -not (Test-PartOff 'weather')
+    $genv = @{ LARP_DATA_DIR = $P.Data; LARP_PRECOMPILE_PROGRESS = $pf }
+    $bind = Get-BindingsFile; if ($bind) { $genv.LARP_MNK_BINDINGS = $bind }
+    New-Item -ItemType Directory -Force -Path $P.Data | Out-Null
+    if ($b -eq 'vodka') {
+        Sync-ViseProfiles $bin
+        $cache = Join-Path $P.Cache 'vodka'; New-Item -ItemType Directory -Force -Path $cache | Out-Null
+        $genv.LARP_CACHE_DIR = $cache
+        $L = Get-VodkaLaunch $BState.settings $bin $weather
+        foreach ($k in $L.Env.Keys) { $genv[$k] = $L.Env[$k] }
+        $exe = Join-Path $bin 'vodka.exe'; if (-not (Test-Path -LiteralPath $exe)) { $exe = Join-Path $bin 'larp.exe' }
+        $line = 'run ' + (Q (Join-Path $game $GameExeName)) + ' --execute ' + ($L.Args -join ' ') + ' --'
+        if ($L.GameArgs.Count) { $line += ' ' + ($L.GameArgs -join ' ') }
+        $log = Join-Path $P.Logs 'play-vodka.log'
+        Log "Play (vodka): $exe $line"
+        $null = Start-Hidden $exe $line $log $genv $bin
+    } else {
+        $lr = Get-BuildRoot 'lmb'
+        [IO.File]::WriteAllText((Join-Path $lr 'game-dir.txt'), $game, $utf8)
+        Sync-ViseProfiles $bin
+        if ($weather) { $o = Get-LmbOptionsFile; if ((Read-Ini $o)['weather_fix'] -ne 'off') { [void](Set-IniValue $o 'weather_fix' 'off'); Log '  weather_fix off: VarIable Weather is on' } }
+        # env.ini: Q6's block (saves and keys in the install folder); lines of yours outside it stay and win
+        Set-EnvBlock (Join-Path $lr 'env.ini') ([ordered]@{ LARP_DATA_DIR = $P.Data; LARP_MNK_BINDINGS = $bind })
+        $st = Get-BuildState 'lmb'
+        $a = '-NoProfile -ExecutionPolicy Bypass -File ' + (Q (Join-Path $lr 'bin\launch.ps1')) + ' -ProgressFile ' + (Q $pf)
+        if ((Get-Opt $st.settings '_console' 'x') -eq 's') { $a += ' -SeriesS' }
+        $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        Log "Play (LMB): $ps $a"
+        $null = Start-Hidden $ps $a (Join-Path $P.Logs 'play-lmb.log') @{} $lr
+    }
+    $Cfg.app.lastPlay = (Get-Date).ToString('s'); Save-Q6Config
+}
+function Set-EnvBlock([string]$file, $vars) {
+    $begin = '# >>> Q6: written by the Q6 launcher at each Play. Lines below the block win over it.'
+    $end = '# <<< Q6'
+    $t = if (Test-Path -LiteralPath $file) { [IO.File]::ReadAllText($file) } else { '' }
+    $outside = [regex]::Replace($t, '(?s)# >>> Q6[^\r\n]*\r?\n.*?' + [regex]::Escape($end) + '\r?\n?', '')
+    $lines = @($begin); foreach ($k in $vars.Keys) { if ($vars[$k]) { $lines += "$k = $($vars[$k])" } }; $lines += $end
+    $new = ($lines -join "`r`n") + "`r`n" + $outside.TrimStart("`r", "`n")
+    if ($new -ne $t) { [IO.File]::WriteAllText($file, $new, $utf8) }
+}
+
+# --- Tools -----------------------------------------------------------------------------------------
+$script:Runtimes = [ordered]@{
+    D3D12 = @{ Name = 'Direct3D 12 Agility SDK'; Test = 'D3D12\D3D12Core.dll'; Need = $true }
+    DLSS = @{ Name = 'NVIDIA DLSS'; Test = 'dlss\nvngx_dlss.dll'; Need = $true }
+    Streamline = @{ Name = 'NVIDIA Streamline (frame generation, Reflex)'; Test = 'streamline'; Need = $true }
+    MFG = @{ Name = 'MFG Unlocker (3x-4x on RTX 20/30/40)'; Test = 'mfg'; Need = $true }
+    FSR = @{ Name = 'AMD FidelityFX (FSR)'; Test = 'fsr'; Need = $true }
+    XeSS = @{ Name = 'Intel XeSS'; Test = 'xess'; Need = $true }
+    SDL3 = @{ Name = 'SDL3 (controllers)'; Test = 'SDL3.dll'; Need = $true }
+    DLSSRR = @{ Name = 'DLSS Ray Reconstruction'; Test = 'dlss\nvngx_dlssd.dll'; Need = $false }
+    DLSSLATEWARP = @{ Name = 'DLSS Frame Warp'; Test = 'dlss\nvngx_latewarp.dll'; Need = $false }
+    DLSSINT8 = @{ Name = 'DLSS INT8 (RTX 20/30)'; Test = 'dlss-int8'; Need = $false }
+}
+function Get-ToolsInfo([string]$b) {
+    Use-Build $b
+    $rt = @()
+    $script = Join-Path $bin 'scripts\get-runtimes.ps1'
+    if ($b -eq 'vodka') { foreach ($k in $Runtimes.Keys) { $rt += [ordered]@{ key = $k; name = $Runtimes[$k].Name; installed = (Test-Path -LiteralPath (Join-Path $bin $Runtimes[$k].Test)); basic = $Runtimes[$k].Need } } }
+    $cache = if ($b -eq 'vodka') { Join-Path $P.Cache 'vodka' } else { Join-Path (Get-BuildRoot 'lmb') 'cache-v06' }
+    $sr = Test-ShaderReplace $b
+    [ordered]@{
+        build = $b; runtimes = $rt; runtimesScript = (Test-Path -LiteralPath $script)
+        cacheDir = $cache; cacheMb = $(if (Test-Path -LiteralPath $cache) { [math]::Round(((Get-ChildItem -LiteralPath $cache -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) / 1MB) } else { 0 })
+        warmup = ($b -eq 'vodka'); progress = (Read-Progress)
+        shaderReplace = $sr; prepareMode = (Get-Opt $BState.settings 'prepareMode' 'full')
+        weatherMod = (Get-WeatherModOn)
+    }
+}
+function Get-DriverCaches {
+    $l = $env:LOCALAPPDATA; $u = $env:USERPROFILE
+    @(
+        @{ Name = 'NVIDIA DXCache'; Path = (Join-Path $l 'NVIDIA\DXCache') }
+        @{ Name = 'NVIDIA per-driver DXCache'; Path = (Join-Path $u 'AppData\LocalLow\NVIDIA\PerDriverVersion\DXCache') }
+        @{ Name = 'AMD DxCache'; Path = (Join-Path $l 'AMD\DxCache') }
+        @{ Name = 'AMD DxcCache'; Path = (Join-Path $l 'AMD\DxcCache') }
+        @{ Name = 'Windows D3DSCache'; Path = (Join-Path $l 'D3DSCache') }
+    ) | Where-Object { $_.Path -and (Test-Path -LiteralPath $_.Path) }
+}
+
+# --- saves ----------------------------------------------------------------------------------------
+# A save profile is a whole set of saves (every story slot, the autosave, SixM's free-roam save, and the
+# game's storage). The live one is in the save folder; the others wait in save-profiles\<name>\.
+function Get-SaveRoot { Join-Path $P.Data $TitleId }
+function Get-SlotInfo([string]$titleDir) {
+    $out = @()
+    $sv = Join-Path $titleDir 'saves'
+    if (-not (Test-Path -LiteralPath $sv)) { return ,$out }
+    foreach ($user in Get-ChildItem -LiteralPath $sv -Directory -ErrorAction SilentlyContinue) {
+        foreach ($cont in Get-ChildItem -LiteralPath $user.FullName -Directory -ErrorAction SilentlyContinue) {
+            foreach ($blob in Get-ChildItem -LiteralPath $cont.FullName -Directory -ErrorAction SilentlyContinue) {
+                $n = ($blob.Name -split '~')[0]
+                $kind = $null; $label = $null
+                if ($n -match '^SARC(\d{4})$') { $i = [int]$matches[1]; if ($i -ge 15) { $kind = 'story'; $label = 'Autosave' } else { $kind = 'story'; $label = "Save slot $($i + 1)" } }
+                elseif ($n -match '^SIXM(\d{4})$') { $kind = 'sixm'; $label = 'SixM free roam' }
+                elseif ($n -match '^Player$') { $kind = 'profile'; $label = 'Player profile' }
+                elseif ($n -match 'Settings') { $kind = 'settings'; $label = 'Game settings' }
+                else { $kind = 'other'; $label = $n }
+                $vd = Get-ChildItem -LiteralPath $blob.FullName -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                $when = if ($vd) { $vd.LastWriteTime } else { $blob.LastWriteTime }
+                $writes = if ($vd -and $vd.Name -match '^v(\d+)$') { [int]$matches[1] } else { $null }
+                $size = (Get-ChildItem -LiteralPath $blob.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+                $out += [ordered]@{ id = $n; kind = $kind; label = $label; when = $when.ToString('s'); writes = $writes; kb = [math]::Round($size / 1KB) }
+            }
+        }
+    }
+    ,@($out | Sort-Object @{ e = { @{ story = 0; sixm = 1; profile = 2; settings = 3; other = 4 }[$_.kind] } }, id)
+}
+function Get-ProfileMetaAll { $m = Get-Opt $Cfg.app 'profiles' $null; if (-not $m) { $m = [ordered]@{}; $Cfg.app.profiles = $m }; $m }
+function Get-ProfileMeta([string]$name) { $all = Get-ProfileMetaAll; if ($all.Contains($name)) { $all[$name] } else { [ordered]@{} } }
+function Set-ProfileMeta([string]$name, $values) {
+    $all = Get-ProfileMetaAll
+    if (-not $all.Contains($name) -or -not $all[$name]) { $all[$name] = [ordered]@{} }
+    foreach ($k in $values.Keys) { $all[$name][$k] = "$($values[$k])".Trim() }
+    Save-Q6Config
+}
+function Get-SaveProfiles {
+    $active = Get-Opt $Cfg.app 'saveProfile' 'Main'
+    $mk = { param($n, $act, $path) $m = Get-ProfileMeta $n; [ordered]@{ name = $n; nickname = (Get-Opt $m 'nickname' ''); note = (Get-Opt $m 'note' ''); active = $act; path = $path; slots = (Get-SlotInfo $path) } }
+    $list = @(& $mk $active $true (Get-SaveRoot))
+    if (Test-Path -LiteralPath $P.Saves) {
+        foreach ($d in Get-ChildItem -LiteralPath $P.Saves -Directory | Sort-Object Name) {
+            if ($d.Name -eq $active) { continue }
+            $td = Join-Path $d.FullName $TitleId; if (-not (Test-Path -LiteralPath $td)) { $td = $d.FullName }
+            $list += & $mk $d.Name $false $td
+        }
+    }
+    ,$list
+}
+function Test-ProfileName([string]$name) { if ($name -notmatch '^[\w .\-()]{1,40}$') { throw 'Use letters, numbers, spaces, dots, dashes or brackets (up to 40).' } }
+function Rename-SaveProfile([string]$old, [string]$new) {
+    Test-ProfileName $new
+    if ($old -eq $new) { return }
+    if (Test-Path -LiteralPath (Join-Path $P.Saves $new)) { throw "There is already a profile called $new." }
+    $active = Get-Opt $Cfg.app 'saveProfile' 'Main'
+    if ($old -eq $active) { $Cfg.app.saveProfile = $new; $stale = Join-Path $P.Saves $old; if (Test-Path -LiteralPath $stale) { Rename-Item -LiteralPath $stale -NewName $new } }
+    else { $d = Join-Path $P.Saves $old; if (-not (Test-Path -LiteralPath $d)) { throw "No save profile called $old." }; Rename-Item -LiteralPath $d -NewName $new }
+    $all = Get-ProfileMetaAll; if ($all.Contains($old)) { $all[$new] = $all[$old]; $all.Remove($old) }
+    Save-Q6Config
+}
+function Remove-SaveProfile([string]$name) {
+    $active = Get-Opt $Cfg.app 'saveProfile' 'Main'
+    if ($name -eq $active) { throw 'That profile is in use. Switch to another one first.' }
+    $d = Join-Path $P.Saves $name
+    if (-not (Test-Path -LiteralPath $d)) { throw "No save profile called $name." }
+    # into the backups (the Backups page can bring it back as a profile), not deleted
+    $nick = Get-Opt (Get-ProfileMeta $name) 'nickname' ''
+    $dst = Join-Path $P.Backups ("SAVES\" + (Get-Date -Format 'yyyyMMdd-HHmmss') + "-" + $name)
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+    $src = Join-Path $d $TitleId; if (-not (Test-Path -LiteralPath $src)) { $src = $d }
+    Copy-SaveSet $src $dst
+    New-BackupMeta $dst 'saves' "Deleted profile: $name$(if ($nick) { " ($nick)" })" 'Bring it back with Restore.' $null
+    Remove-Item -LiteralPath $d -Recurse -Force
+    $all = Get-ProfileMetaAll; $all.Remove($name); Save-Q6Config
+}
+function Find-SaveSources {
+    # places with saves Q6 can import: Ignition's data, the SAVES snapshots folder, LMB's own data
+    $out = @()
+    $cands = @()
+    $ign = Find-Ignition
+    if ($ign) { $cands += @{ path = (Join-Path $ign 'bin\data'); label = 'Ignition' }; $cands += @{ path = (Join-Path $ign 'data'); label = 'Ignition' } }
+    $g = Get-GameDir
+    if ($g) {
+        $top = Split-Path -Parent $g
+        $sv = Join-Path $top 'SAVES'
+        if (Test-Path -LiteralPath $sv) { foreach ($d in Get-ChildItem -LiteralPath $sv -Directory | Sort-Object Name -Descending | Select-Object -First 12) { $cands += @{ path = $d.FullName; label = "SAVES\$($d.Name)" } } }
+    }
+    $cands += @{ path = (Join-Path (Get-BuildRoot 'lmb') 'data'); label = 'Larp More Better (its own folder)' }
+    if ($env:LOCALAPPDATA) { $cands += @{ path = (Join-Path $env:LOCALAPPDATA 'larp-epoch3-frontier\data'); label = 'Larp More Better (AppData)' } }
+    foreach ($c in $cands) {
+        $t = Resolve-SaveSource $c.path
+        if (-not $t) { continue }
+        $slots = @(Get-SlotInfo $t)
+        if (-not $slots.Count) { continue }
+        $when = ($slots | Sort-Object when -Descending | Select-Object -First 1).when
+        $out += [ordered]@{ path = $c.path; label = $c.label; slots = $slots.Count; when = $when }
+    }
+    ,@($out)
+}
+function Resolve-SaveSource([string]$path) {
+    # a folder with saves: <x>\7952987A\saves, <x>\saves, or a folder holding one of those
+    if (-not $path -or -not (Test-Path -LiteralPath $path)) { return $null }
+    foreach ($c in @((Join-Path $path $TitleId), $path, (Join-Path $path "data\$TitleId"))) { if (Test-Path -LiteralPath (Join-Path $c 'saves')) { return $c } }
+    $hit = Get-ChildItem -LiteralPath $path -Directory -Recurse -Depth 3 -Filter 'saves' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($hit) { return $hit.Parent.FullName }
+    $null
+}
+function Import-Saves([string]$path, [string]$name, [string]$nickname, [string]$mode) {
+    if ((Get-GameProcess 'vodka').Count -or (Get-GameProcess 'lmb').Count) { throw 'Close the game first.' }
+    $path = "$path".Trim().Trim('"')
+    $tmp = $null
+    if ($path -match '(?i)\.zip$' -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+        $tmp = Join-Path $P.Temp ('import-' + (Get-Date -Format 'yyyyMMddHHmmss'))
+        Expand-Archive -LiteralPath $path -DestinationPath $tmp -Force
+        $path = $tmp
+    }
+    try {
+        $src = Resolve-SaveSource $path
+        if (-not $src) { throw "No saves found in $path. Pick the folder that has a saves folder (or $TitleId) in it." }
+        if ($mode -eq 'replace') {
+            $bk = Backup-Saves 'Before importing saves' "Replaced by: $path"
+            Copy-SaveSet $src (Get-SaveRoot)
+            $act = Get-Opt $Cfg.app 'saveProfile' 'Main'
+            if ($nickname) { Set-ProfileMeta $act @{ nickname = $nickname } }
+            return "Imported into $act. What was there is on the Backups page."
+        }
+        if (-not $name) { $name = 'Imported ' + (Get-Date -Format 'yyyy-MM-dd HHmm') }
+        Test-ProfileName $name
+        New-SaveProfile $name $src
+        Set-ProfileMeta $name ([ordered]@{ nickname = $nickname; note = "Imported from $path" })
+        "Imported as the profile ""$name""."
+    } finally { if ($tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue } }
+}
+function Copy-SaveSet([string]$from, [string]$to) {
+    # saves and storage (both are needed: saves alone reads as an empty profile)
+    foreach ($s in 'saves', 'storage') {
+        $src = Join-Path $from $s; $dst = Join-Path $to $s
+        if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
+        if (Test-Path -LiteralPath $src) { New-Item -ItemType Directory -Force -Path $to | Out-Null; Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force }
+    }
+}
+function Switch-SaveProfile([string]$name) {
+    if ((Get-GameProcess 'vodka').Count -or (Get-GameProcess 'lmb').Count) { throw 'Close the game first.' }
+    $active = Get-Opt $Cfg.app 'saveProfile' 'Main'
+    if ($name -eq $active) { return }
+    $live = Get-SaveRoot
+    $target = Join-Path $P.Saves "$name\$TitleId"
+    if (-not (Test-Path -LiteralPath $target)) { $alt = Join-Path $P.Saves $name; if (Test-Path -LiteralPath (Join-Path $alt 'saves')) { $target = $alt } else { throw "No save profile called $name." } }
+    # the live set goes into its own profile folder first, so nothing is lost
+    Copy-SaveSet $live (Join-Path $P.Saves "$active\$TitleId")
+    Copy-SaveSet $target $live
+    $Cfg.app.saveProfile = $name; Save-Q6Config
+    Log "save profile: $active -> $name"
+}
+function New-SaveProfile([string]$name, [string]$from) {
+    Test-ProfileName $name
+    $dst = Join-Path $P.Saves "$name\$TitleId"
+    if (Test-Path -LiteralPath $dst) { throw "There is already a profile called $name." }
+    $src = if ($from) { $f = $from; if (Test-Path -LiteralPath (Join-Path $f $TitleId)) { $f = Join-Path $f $TitleId }; $f } else { Get-SaveRoot }
+    if (-not (Test-Path -LiteralPath (Join-Path $src 'saves'))) { throw "$src has no saves folder." }
+    New-Item -ItemType Directory -Force -Path $dst | Out-Null
+    Copy-SaveSet $src $dst
+}
+function Backup-Saves([string]$title = 'Saves backup', [string]$detail = '') {
+    $prof = Get-Opt $Cfg.app 'saveProfile' 'Main'
+    $live = Get-SaveRoot
+    if (-not (Test-Path -LiteralPath (Join-Path $live 'saves'))) { return $null }
+    $dst = Join-Path $P.Backups ("SAVES\" + (Get-Date -Format 'yyyyMMdd-HHmmss') + "-" + $prof)
+    Copy-SaveSet $live $dst
+    $nick = Get-Opt (Get-ProfileMeta $prof) 'nickname' ''
+    New-BackupMeta $dst 'saves' "$title ($prof$(if ($nick) { ", $nick" }))" $detail $null
+    try { [void](Invoke-BackupCleanup) } catch {}
+    $dst
+}
+
+# --- shortcuts -----------------------------------------------------------------------------------
+function New-Q6Shortcut([string]$where) {
+    $dir = if ($where -eq 'start') { Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs' } else { [Environment]::GetFolderPath('Desktop') }
+    $lnk = Join-Path $dir 'Q6.lnk'
+    $sh = New-Object -ComObject WScript.Shell
+    $s = $sh.CreateShortcut($lnk)
+    $exe = Join-Path $P.Launcher 'Q6.exe'
+    if (Test-Path -LiteralPath $exe) { $s.TargetPath = $exe; $s.Arguments = '' }
+    else { $s.TargetPath = Join-Path $env:SystemRoot 'System32\wscript.exe'; $s.Arguments = '"' + (Join-Path $P.Launcher 'Q6.vbs') + '"' }
+    $s.WorkingDirectory = $P.Launcher
+    $s.IconLocation = (Join-Path $P.Assets 'q6.ico') + ',0'
+    $s.Description = 'Q6: play with vodka or Larp More Better, your mods and settings'
+    $s.Save()
+    $lnk
+}
+function Test-Q6Shortcut([string]$where) {
+    try {
+        $dir = if ($where -eq 'start') { Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs' } else { [Environment]::GetFolderPath('Desktop') }
+        if (-not $dir) { return $false }
+        Test-Path -LiteralPath (Join-Path $dir 'Q6.lnk')
+    } catch { $false }
+}

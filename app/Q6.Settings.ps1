@@ -1,0 +1,441 @@
+<#
+  Q6.Settings.ps1: the settings pages.
+    Launch settings  vodka: Q6's own list below (what the vodka launcher passes to the game, as found by
+                     IgnitionSync's sync), kept in builds\vodka\q6-state.json and turned into LARP_
+                     variables and switches at Play.
+                     LMB: read from LMB's own launcher (bin\launcher.ps1, Q6.LmbSchema.ps1) and kept in
+                     its options.ini, which its bin\launch.ps1 reads at Play. A new LMB option shows up by itself.
+    Game settings    the build's settings.ini in the save folder (the F10 menu's file), read from its own
+                     comments: every option, its values and what it does, for whichever build wrote it.
+#>
+. (Join-Path $PSScriptRoot 'Q6.LmbSchema.ps1')
+. (Join-Path $PSScriptRoot 'Q6.LmbView.ps1')
+
+function C([string]$label, [string]$value) { [ordered]@{ label = $label; value = $value } }
+function OnOff([string]$on = 'On', [string]$off = 'Off') { @((C $on 'on'), (C $off 'off')) }
+# The settings Q6 ships with (app\templates\defaults: vodka.json and lmb.json, each build's launch settings;
+# game.json, the in-game settings both share): a fresh install starts with them, and they are the defaults shown.
+$script:ShippedCache = @{}
+function Get-ShippedDefaults([string]$which) {
+    if (-not $ShippedCache.ContainsKey($which)) { $ShippedCache[$which] = Read-Json (Join-Path $P.App "templates\defaults\$which.json") ([ordered]@{}) }
+    $ShippedCache[$which]
+}
+function Use-ShippedDefaults([string]$b) {
+    # once: the shipped settings fill in what a build (and the shared in-game settings) don't have yet
+    if ($b -eq 'vodka') {
+        $st = Get-BuildState 'vodka'; $sd = Get-ShippedDefaults 'vodka'; $n = 0
+        foreach ($k in @($sd.Keys)) { if ($null -eq (Get-Opt $st.settings $k $null)) { $st.settings[$k] = [string]$sd[$k]; $n++ } }
+        if ($n) { Save-BuildState 'vodka' $st; Log "  vodka: $n shipped default setting(s) filled in" }
+    } elseif ((Test-BuildInstalled 'lmb')) {
+        $st = Get-BuildState 'lmb'
+        if (-not (Get-Opt $st.settings '_defaults' $null)) {
+            $f = Get-LmbOptionsFile
+            if (-not (Test-Path -LiteralPath $f)) { Copy-Item -LiteralPath (Join-Path $P.App 'templates\lmb-options.ini') -Destination $f }
+            $sd = Get-ShippedDefaults 'lmb'
+            foreach ($k in @($sd.Keys)) { if ($k -match '^[A-Za-z_][\w.]*$') { [void](Set-IniValue $f $k ([string]$sd[$k])) } }
+            $st = Get-BuildState 'lmb'; $st.settings['_defaults'] = '1'; Save-BuildState 'lmb' $st
+            Log "  LMB: the shipped settings put in options.ini"
+        }
+    }
+    if (-not (Get-Opt $Cfg.app 'gameDefaults' $null)) {
+        $cur = Get-GameValues; $sd = Get-ShippedDefaults 'game'; $n = 0
+        foreach ($k in @($sd.Keys)) { if ($k -match '^[a-z0-9_]+$' -and "$(Get-Opt $cur $k 'default')" -eq 'default') { Set-GameSetting $k ([string]$sd[$k]); $n++ } }
+        $Cfg.app['gameDefaults'] = '1'; Save-Q6Config
+        Log "  in-game settings: $n shipped default(s) filled in"
+    }
+}
+function S([string]$key, [string]$label, $choices, [string]$def, [string]$hint, [string]$type = 'choice') {
+    $sd = Get-ShippedDefaults 'vodka'; if ($sd.Contains($key)) { $def = [string]$sd[$key] }
+    [ordered]@{ key = $key; label = $label; choices = @($choices); default = $def; hint = $hint; type = $type } }
+
+function Get-VodkaSchema {
+    $res = @((C 'Game default' 'default'), (C '3840 x 2160 (4K)' '3840x2160'), (C '3440 x 1440 (ultrawide)' '3440x1440'), (C '2560 x 1440' '2560x1440'), (C '1920 x 1080' '1920x1080'), (C '1664 x 936' '1664x936'), (C '1280 x 720' '1280x720'))
+    @(
+        [ordered]@{ page = 'Game'; title = 'Starting the game'; items = @(
+            (S 'console' 'Console the game sees' @((C 'Xbox Series X (best picture, 12 GB+ video memory)' 'series-x'), (C 'Xbox Series S (for 8 GB cards)' 'series-s')) 'series-x' 'Series X has full detail and textures. Series S lowers detail so it fits on 8 GB cards.')
+            (S 'skipIntro' 'Skip the intro video' (OnOff 'Skip it' 'Play it') 'on' 'Goes straight to the menu. Later movies still play.')
+            (S 'gameLanguage' 'Game language' @((C 'Same as Windows' 'auto'), (C 'English' 'en'), (C 'Deutsch' 'de'), (C 'Francais' 'fr'), (C 'Italiano' 'it'), (C 'Espanol' 'es'), (C 'Espanol (Mexico)' 'es-MX'), (C 'Portugues (Brasil)' 'pt-BR'), (C 'Polski' 'pl'), (C 'Russkiy' 'ru'), (C 'Japanese' 'ja'), (C 'Korean' 'ko'), (C 'Chinese (Simplified)' 'zh-CN'), (C 'Chinese (Traditional)' 'zh-TW')) 'auto' 'The language of the game''s text and voices.')
+        ) }
+        [ordered]@{ page = 'Game'; title = 'Add-ons you own'; items = @(
+            (S 'ultimateEdition' 'Ultimate Edition content' (OnOff 'I own it' 'No') 'off' 'Only unlocks what is already in your game files.')
+            (S 'viceCityPack' 'Add-on pack (9PLVSSH8849X)' (OnOff 'I own it' 'No') 'off' 'Only unlocks what is already in your game files.')
+        ) }
+        [ordered]@{ page = 'Display'; title = 'Screen'; items = @(
+            (S 'resolution' 'Resolution' $res 'default' 'The size the game renders its picture at. Pick your monitor''s size.')
+            (S 'ultrawide' 'Ultrawide (21:9) picture' (OnOff) 'off' 'For ultrawide monitors. Needs the Series X console.')
+            (S 'frameRate' 'Frame-rate cap' @((C 'The game''s own (change it live in F10)' 'game'), (C '30' '30'), (C '40' '40'), (C '60' '60'), (C '90' '90'), (C '120' '120'), (C '144' '144'), (C 'No cap' 'unlimited')) '60' 'Frames a second the game aims for. Frame generation multiplies it. A number here wins over F10''s cap.')
+            (S 'vsync' 'V-Sync' (OnOff) 'off' 'Waits for the monitor between frames: no tearing, a little more input delay.')
+            (S 'allowTearing' 'Allow tearing (for G-Sync / FreeSync)' (OnOff) 'on' 'Leave on with a variable-refresh monitor. Turn off if you see a tear line.')
+        ) }
+        [ordered]@{ page = 'Display'; title = 'On-screen info'; items = @(
+            (S 'perfOverlay' 'Performance panel at start' @((C 'Hidden (F9 shows it)' 'off'), (C 'Small' 'mini'), (C 'Medium' 'medium')) 'off' 'Frame rate and memory use in a corner. F9 turns it on or off in game.')
+            (S 'hidePipelineBanner' 'Hide the shader-building banner' (OnOff 'Hide it' 'Show it') 'on' 'The counter at the top while shaders are built.')
+            (S 'theme' 'Menu theme (F10)' @((C 'Default' 'default'), (C 'Obsidian' 'obsidian')) 'default' 'The colours of the build''s own in-game menu.')
+        ) }
+        [ordered]@{ page = 'Graphics'; title = 'Picture'; items = @(
+            (S 'rt' 'Ray tracing' @((C 'Game default' 'default'), (C 'Hardware ray tracing' 'hardware'), (C 'Software' 'software')) 'hardware' 'Hardware uses your card''s RT cores: best lighting and reflections.')
+            (S 'dlssPreset' 'DLSS model' @((C 'NVIDIA''s default' 'default'), (C 'J (transformer)' 'J'), (C 'K (transformer)' 'K'), (C 'L' 'L'), (C 'M (newest)' 'M')) 'default' 'Which DLSS AI model upscales the picture. Newer letters are sharper, a bit slower.')
+            (S 'dlssInt8' 'DLSS INT8 (older RTX cards)' @((C 'Off' 'off'), (C 'On' 'on')) 'off' 'A faster DLSS path for RTX 20 and 30 cards.')
+            (S 'mipBias' 'Texture sharpness' @((C 'Game default' 'default'), (C 'Sharper (-1)' '-1'), (C 'A bit sharper (-0.5)' '-0.5'), (C 'Neutral (0)' '0'), (C 'Softer (0.5)' '0.5')) 'default' 'Negative is sharper but can shimmer.')
+            (S 'weatherFix' 'Weather fix' (OnOff) 'on' 'The build''s own fix for stuck weather. Kept off while VarIable Weather is on.')
+        ) }
+        [ordered]@{ page = 'Graphics'; title = 'Frame generation'; items = @(
+            (S 'useMfgUnlocker' 'MFG Unlocker (3x-4x on RTX 20/30/40)' (OnOff) 'on' 'Lets DLSS frame generation make up to 4 frames on cards NVIDIA limits to 2x. Needs the runtimes (Tools).')
+        ) }
+        [ordered]@{ page = 'Performance'; title = 'Memory'; items = @(
+            (S 'streamBudget' 'Streaming budget' @((C 'Game default' 'default'), (C '5000 MB' '5000'), (C '4000 MB' '4000'), (C '3000 MB' '3000'), (C '2500 MB (8 GB cards)' '2500'), (C '2000 MB' '2000'), (C '1500 MB (6 GB cards)' '1500')) 'default' 'Video memory the game may fill with textures and models. Lower it if your card runs out (textures pop in).')
+            (S 'cardBudget' 'Video memory limit' @((C 'Automatic' 'default'), (C '16000 MB' '16000'), (C '12000 MB' '12000'), (C '10000 MB' '10000'), (C '8000 MB' '8000'), (C '6000 MB' '6000')) 'default' 'Holds the build under this much of your card''s memory.')
+            (S 'keptMipsMb' 'Unused texture cache' @((C 'Automatic' 'default'), (C 'Off' '0'), (C '128 MB' '128'), (C '256 MB' '256'), (C '512 MB' '512')) 'default' 'Keeps recently used texture levels around so revisits don''t reload them.')
+            (S 'dstorageCacheGb' 'Disk read cache' @((C 'Automatic' 'default'), (C '32 GB' '32'), (C '64 GB' '64'), (C '128 GB' '128'), (C '256 GB' '256')) 'default' 'How much unpacked game data is kept on disk to load faster.')
+        ) }
+        [ordered]@{ page = 'Performance'; title = 'Smoothness'; items = @(
+            (S 'stutterFix' 'Stutter fix' (OnOff) 'off' 'Stops the freezes some PCs get (vodka issue #1896), for a few percent less frame rate.')
+            (S 'subrenderWorkers' 'Render threads' @((C 'Automatic' 'default'), (C '2' '2'), (C '4' '4'), (C '6' '6'), (C '8' '8'), (C '12' '12'), (C '16' '16')) 'default' 'Threads that prepare each frame. Around half your CPU threads works well.')
+            (S 'lazyPipelines' 'Build shaders while playing' (OnOff) 'off' 'On: starts sooner but stutters the first time you see new things. Off: builds them first.')
+            (S 'asyncCompute' 'Async compute' (OnOff) 'on' 'Runs some GPU work side by side. Turn off only if you see flicker or crashes.')
+            (S 'prepareMode' 'Shader warm-up (Tools)' @((C 'Full: every shader and pipeline' 'full'), (C 'Balanced: what you have seen before' 'balanced'), (C 'Fast: shaders only' 'fast')) 'full' 'What Tools > Warm up shaders builds before you play.')
+        ) }
+        [ordered]@{ page = 'Controller'; title = 'PlayStation controller'; items = @(
+            (S 'dsInput' 'DualSense support' @((C 'Automatic' 'default'), (C 'Native (adaptive triggers, haptics)' 'native'), (C 'SDL (most compatible)' 'sdl')) 'default' 'How a PlayStation controller is read.')
+            (S 'dsTriggers' 'Adaptive triggers' (OnOff) 'on' 'Trigger resistance on a DualSense.')
+            (S 'dsTriggerStrength' 'Trigger strength' @((C 'Game default' 'default'), (C 'Weak' 'weak'), (C 'Medium' 'medium'), (C 'Strong' 'strong')) 'strong' 'How hard the triggers push back.')
+            (S 'dsLightbar' 'Light bar' @((C 'Follow the game' 'dynamic'), (C 'Off' 'off'), (C 'Red' 'red'), (C 'Amber' 'amber'), (C 'Magenta' 'magenta'), (C 'White' 'white')) 'dynamic' 'The controller''s LED colour.')
+            (S 'dsHaptics' 'Haptic feedback' (OnOff) 'on' 'Fine vibration through the DualSense''s actuators.')
+        ) }
+        [ordered]@{ page = 'Advanced'; title = 'Troubleshooting'; items = @(
+            (S 'disableNativeMods' 'Start without mods' (OnOff 'No mods' 'Load mods') 'off' 'Starts the game with every dll / asi mod left out, to test a problem.')
+            (S 'gpuCrashDiagnostics' 'GPU crash details' (OnOff) 'off' 'Writes what the graphics card was doing when it crashed into the log. A little slower.')
+            (S 'extraEnv' 'Extra settings (advanced)' @() '' 'NAME=value lines passed to the game, one per line (for example LARP_HITCH_MS=100).' 'text')
+        ) }
+    )
+}
+
+# vodka's settings -> LARP_ variables and command-line switches (the mapping of Sync-VodkaToIgnition.ps1)
+function Get-VodkaLaunch($s, [string]$bin, [bool]$weatherMod) {
+    function V($k, $d) { Get-Opt $s $k $d }
+    function On($k, $d) { (V $k $d) -eq 'on' }
+    $e = [ordered]@{}
+    $sr = Join-Path $bin 'shader-replace'; if (Test-Path -LiteralPath $sr) { $e.LARP_SHADER_REPLACE = $sr }
+    foreach ($pair in @(@('LARP_STREAMLINE_DIR', 'streamline'), @('LARP_XESS_PATH', 'xess'), @('LARP_DLSS_PATH', 'dlss'), @('LARP_FSR_PATH', 'fsr'))) { $d = Join-Path $bin $pair[1]; if (Test-Path -LiteralPath $d) { $e[$pair[0]] = $d } }
+    if ((V 'theme' 'default') -ne 'default') { $e.LARP_OVERLAY_THEME = V 'theme' '' }
+    if ((V 'resolution' 'default') -ne 'default') { $e.LARP_RESOLUTION = V 'resolution' '' }
+    if ((V 'keptMipsMb' 'default') -ne 'default') { $e.LARP_KEPT_MIPS_MB = V 'keptMipsMb' '' }
+    $owned = @(); if (On 'ultimateEdition' 'off') { $owned += '9PN4LLBR8RCH' }; if (On 'viceCityPack' 'off') { $owned += '9PLVSSH8849X' }
+    if ($owned.Count) { $e.LARP_OWNED = $owned -join ',' }
+    if ((V 'dlssPreset' 'default') -ne 'default') { $e.LARP_DLSS_PRESET = V 'dlssPreset' '' }
+    if ((V 'dlssInt8' 'off') -ne 'off') { $e.LARP_DLSS_INT8 = V 'dlssInt8' '' }
+    if ((V 'rt' 'default') -ne 'default') { $e.LARP_RT = V 'rt' '' }
+    if ((V 'mipBias' 'default') -ne 'default') { $e.LARP_MIP_BIAS = V 'mipBias' '' }
+    if ((V 'subrenderWorkers' 'default') -ne 'default') { $e.LARP_SUBRENDER_WORKERS = V 'subrenderWorkers' '' }
+    $e.LARP_LAZY_PIPELINES = $(if (On 'lazyPipelines' 'off') { 1 } else { 0 })
+    $po = V 'perfOverlay' 'off'; if ($po -ne 'off') { $e.LARP_PERF_OVERLAY = $po }
+    if (On 'hidePipelineBanner' 'on') { $e.LARP_HIDE_PIPELINE_BANNER = 1 }
+    if ((V 'gameLanguage' 'auto') -ne 'auto') { $e.LARP_GAME_LANGUAGE = V 'gameLanguage' '' }
+    $e.LARP_ULTRAWIDE = $(if (On 'ultrawide' 'off') { 1 } else { 0 })
+    if (-not (On 'allowTearing' 'on')) { $e.LARP_NO_TEARING = 1 }
+    if (On 'vsync' 'off') { $e.LARP_VSYNC = 1 }
+    if (-not (On 'asyncCompute' 'on')) { $e.LARP_ASYNC_COMPUTE = 0 }
+    $e.LARP_WEATHER_FIX = $(if ((On 'weatherFix' 'on') -and -not $weatherMod) { 1 } else { 0 })
+    if (-not (On 'dsTriggers' 'on')) { $e.LARP_DS_TRIGGERS = 0 } elseif ((V 'dsTriggerStrength' 'default') -ne 'default') { $e.LARP_DS_TRIGGER_STRENGTH = V 'dsTriggerStrength' '' }
+    if ((V 'dsLightbar' 'dynamic') -ne 'dynamic') { $e.LARP_DS_LIGHTBAR = V 'dsLightbar' '' }
+    if (-not (On 'dsHaptics' 'on')) { $e.LARP_DS_HAPTICS = 0 }
+    if (On 'disableNativeMods' 'off') { $e.LARP_NO_MODS = 1 }
+    if (On 'gpuCrashDiagnostics' 'off') { $e.LARP_D3D12_DRED = 1 }
+    switch (V 'dsInput' 'default') { 'native' { $e.LARP_DUALSENSE = 'native'; $e.LARP_DS_SDL = 0 } 'sdl' { $e.LARP_DUALSENSE = 'auto'; $e.LARP_DS_SDL = 1 } }
+    if ((V 'dstorageCacheGb' 'default') -ne 'default') { $e.LARP_DSTORAGE_CACHE_GB = V 'dstorageCacheGb' '' }
+    if (On 'useMfgUnlocker' 'on') { $m = Join-Path $bin 'mfg\MFGUnlocker.dll'; if (Test-Path -LiteralPath $m) { $e.LARP_MFG_UNLOCKER = $m } }
+    $fr = V 'frameRate' '60'
+    if ($fr -eq 'unlimited') { $e.LARP_FRAME_RATE = 1000 } elseif ($fr -match '^\d+$') { $e.LARP_FRAME_RATE = $fr }
+    if (On 'stutterFix' 'off') { $e.LARP_DEFER_LISTS = 0 }
+    if (On 'skipIntro' 'on') { $e.LARP_SKIP_INTRO = 1 }
+    foreach ($l in ((V 'extraEnv' '') -split "`r?`n")) { if ($l -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$') { $e[$matches[1]] = $matches[2] } }
+    $cli = @('--console', (V 'console' 'series-x'))
+    if ((V 'streamBudget' 'default') -match '^\d+$') { $cli += @('--stream-budget', (V 'streamBudget' '')) }
+    if ((V 'cardBudget' 'default') -match '^\d+$') { $cli += @('--card-budget', (V 'cardBudget' '')) }
+    $after = @(); if (On 'skipIntro' 'on') { $after += '-skipToIIS' }
+    @{ Env = $e; Args = $cli; GameArgs = $after }
+}
+
+function Import-VodkaSettings {
+    # first start: the vodka launcher's own choices (or what IgnitionSync passed Ignition), so nothing changes
+    $s = [ordered]@{}
+    $cfg = $null
+    if ($env:APPDATA) { $cfg = Read-Json (Join-Path $env:APPDATA 'app.skuza.vodka\launcher-config.json') $null }
+    if ($cfg -and $cfg.launch) {
+        $L = $cfg.launch
+        function B($v) { if ($v -eq $true -or "$v" -eq 'True') { 'on' } else { 'off' } }
+        foreach ($k in 'console', 'resolution', 'gameLanguage', 'dlssPreset', 'dlssInt8', 'rt', 'dsTriggerStrength', 'dsLightbar', 'dsInput', 'prepareMode') { if ($L.Contains($k) -and "$($L[$k])") { $s[$k] = "$($L[$k])" } }
+        foreach ($k in 'keptMipsMb', 'mipBias', 'subrenderWorkers', 'dstorageCacheGb', 'streamBudget', 'cardBudget') { if ($L.Contains($k) -and $null -ne $L[$k]) { $s[$k] = "$($L[$k])" } }
+        foreach ($k in 'skipIntro', 'ultimateEdition', 'viceCityPack', 'ultrawide', 'vsync', 'allowTearing', 'asyncCompute', 'weatherFix', 'dsTriggers', 'dsHaptics', 'lazyPipelines', 'hidePipelineBanner', 'useMfgUnlocker', 'disableNativeMods', 'gpuCrashDiagnostics') { if ($L.Contains($k) -and $null -ne $L[$k]) { $s[$k] = B $L[$k] } }
+        if ($L.Contains('perfOverlay')) { $s.perfOverlay = $(if ($L.perfOverlay -eq $true) { 'medium' } else { 'off' }) }
+        if ($cfg.theme -and $cfg.theme.preset) { $s.theme = "$($cfg.theme.preset)" }
+    }
+    $sync = Join-Path (Split-Path -Parent $Root) 'IgnitionSync\overrides.ini'
+    if (Test-Path -LiteralPath $sync) {
+        $o = Read-Ini $sync
+        if ($o.Contains('frame_rate')) { $v = "$($o.frame_rate)".ToLower(); $s.frameRate = $(if ($v -in 'unlimited', 'off', 'none', '0') { 'unlimited' } elseif ($v -in '', 'default') { 'game' } else { $v }) }
+        if ($o.Contains('stutter_fix')) { $s.stutterFix = $(if ($o.stutter_fix -match '^(1|on|yes|true)$') { 'on' } else { 'off' }) }
+    }
+    if (-not $cfg) {
+        $ign = Find-Ignition
+        $ee = if ($ign) { Join-Path $ign 'bin\extra-env.txt' } else { $null }
+        if ($ee -and (Test-Path -LiteralPath $ee)) {
+            $x = @{}; foreach ($l in Get-Content -LiteralPath $ee) { if ($l -match '^\s*(LARP_\w+)\s*=\s*(.*)$') { $x[$matches[1]] = $matches[2].Trim() } }
+            if ($x.LARP_RESOLUTION) { $s.resolution = $x.LARP_RESOLUTION }
+            if ($x.LARP_DLSS_PRESET) { $s.dlssPreset = $x.LARP_DLSS_PRESET }
+            if ($x.LARP_RT) { $s.rt = $x.LARP_RT }
+            if ($x.LARP_SUBRENDER_WORKERS) { $s.subrenderWorkers = $x.LARP_SUBRENDER_WORKERS }
+            if ($x.LARP_OVERLAY_THEME) { $s.theme = $x.LARP_OVERLAY_THEME }
+            if ($x.LARP_OWNED) { if ($x.LARP_OWNED -match '9PN4LLBR8RCH') { $s.ultimateEdition = 'on' }; if ($x.LARP_OWNED -match '9PLVSSH8849X') { $s.viceCityPack = 'on' } }
+            if ($x.LARP_DS_TRIGGER_STRENGTH) { $s.dsTriggerStrength = $x.LARP_DS_TRIGGER_STRENGTH }
+            if ($x.Contains('LARP_HIDE_PIPELINE_BANNER')) { $s.hidePipelineBanner = 'on' }
+            if ($x.Contains('LARP_ULTRAWIDE')) { $s.ultrawide = $(if ($x.LARP_ULTRAWIDE -eq '1') { 'on' } else { 'off' }) }
+        }
+        $li = if ($ign) { Join-Path $ign 'launcher.ini' } else { $null }
+        if ($li -and (Test-Path -LiteralPath $li)) { $l = Read-Ini $li; if ($l.console) { $s.console = $l.console }; if ($l.Contains('intro')) { $s.skipIntro = $(if ($l.intro -eq '0') { 'on' } else { 'off' }) } }
+    }
+    $s
+}
+
+# --- LMB: options.ini ------------------------------------------------------------------------------
+function Get-LmbSchemaCached {
+    $lp = Join-Path (Get-BuildBin 'lmb') 'launcher.ps1'
+    if (-not (Test-Path -LiteralPath $lp)) { return @() }
+    # LMB's own pages and wording, as its launcher has them (Q6.LmbView.ps1 sorts and words them for Q6)
+    $cacheF = Join-Path $P.Run 'lmb-schema-v2.json'
+    $stampV = (Get-Item -LiteralPath $lp).LastWriteTimeUtc.Ticks
+    $c = Read-Json $cacheF $null
+    if ($c -and "$($c.stamp)" -eq "$stampV") { return ,@($c.groups) }
+    $g = Get-LmbSchema $lp      # (not @(...): that would wrap the whole list as one group)
+    $out = @(foreach ($grp in $g) { [ordered]@{ page = [string]$grp.page; title = [string]$grp.title; items = @($grp.items) } })
+    Write-Json $cacheF ([ordered]@{ stamp = "$stampV"; groups = $out })
+    ,$out
+}
+function Get-LmbOptionsFile { Join-Path (Get-BuildRoot 'lmb') 'options.ini' }
+function Get-LmbExtraGroup($groups) {
+    # options.ini keys that LMB's launcher has no menu for (free text like owned_addons): each shows as a
+    # text box, labelled from the comment above it, so nothing in options.ini is out of reach
+    $known = @{}; foreach ($g in $groups) { foreach ($i in $g.items) { $known[$i.key] = $true } }
+    foreach ($k in $LmbHidden) { $known[$k] = $true }
+    $tpl = Join-Path $P.App 'templates\lmb-options.ini'
+    $defaults = Read-Ini $tpl
+    $f = Get-LmbOptionsFile; if (-not (Test-Path -LiteralPath $f)) { $f = $tpl }
+    $named = @{ owned_addons = @('Owned add-ons', 'Store product IDs of add-ons, separated by commas, for example 9ABCDEFGHIJK,9LMNOPQRSTUV. "none" turns it off.') }
+    $items = New-Object System.Collections.ArrayList
+    $note = ''
+    foreach ($l in @(Get-Content -LiteralPath $f -ErrorAction SilentlyContinue)) {
+        if ($l -match '^\s*[;#]\s*(.*?)\s*$') { $note = $matches[1]; continue }
+        if ($l -notmatch '^\s*([A-Za-z_][\w.]*)\s*=\s*(.*?)\s*$') { $note = ''; continue }
+        $k = $matches[1]
+        if (-not $known.ContainsKey($k)) {
+            $known[$k] = $true
+            $label = if ($named.Contains($k)) { $named[$k][0] } else { (Get-Culture).TextInfo.ToTitleCase(($k -replace '_', ' ')) }
+            $hint = if ($named.Contains($k)) { $named[$k][1] } else { $note }
+            [void]$items.Add([ordered]@{ key = $k; label = $label; type = 'line'; default = [string](Get-Opt $defaults $k ''); hint = $hint })
+        }
+        $note = ''
+    }
+    if ($items.Count) { [ordered]@{ page = 'Advanced'; title = 'Other options'; items = $items.ToArray() } }
+}
+function Get-LmbValues {
+    $v = Read-Ini (Get-LmbOptionsFile)
+    $st = Get-BuildState 'lmb'
+    $v['_console'] = Get-Opt $st.settings '_console' 'x'
+    $own = Get-LmbOwned; foreach ($a in $OwnedAddons) { $v["_own:$($a.id)"] = $(if ($own -contains $a.id) { 'on' } else { 'off' }) }
+    foreach ($k in (Get-GameValues).GetEnumerator()) { $v["game:$($k.Key)"] = $k.Value }
+    $v
+}
+function Set-LmbValue([string]$key, [string]$value) {
+    if ($key -like '_own:*') { Set-LmbOwned ($key.Substring(5)) ($value -eq 'on'); return }
+    if ($key -like 'game:*') {
+        $gk = $key.Substring(5); if ($gk -notmatch '^[a-z0-9_]+$') { throw "Not a game setting: $gk" }
+        Set-GameSetting $gk (($value -replace '[\r\n]+', ' ').Trim()); return
+    }
+    if ($key -like '_*') { $st = Get-BuildState 'lmb'; $st.settings[$key] = $value; Save-BuildState 'lmb' $st; return }
+    $f = Get-LmbOptionsFile
+    if (-not (Test-Path -LiteralPath $f)) { Copy-Item -LiteralPath (Join-Path $P.App 'templates\lmb-options.ini') -Destination $f }
+    if ($key -notmatch '^[A-Za-z_][\w.]*$') { throw "Not an option name: $key" }
+    [void](Set-IniValue $f $key (($value -replace '[\r\n]+', ' ').Trim()))
+    if ($key -eq 'fg_target' -and $value -ne 'off') {
+        # dynamic frame generation is DLSS's, and needs frame generation on with room to move: turned on with it
+        $g = Get-GameValues
+        if ("$($g['upscaler'])" -notin 'dlss', 'dlss-rr') { Set-GameSetting 'upscaler' 'dlss' }
+        if ("$($g['frame_generator'])" -notin 'dlss', 'skodar') { Set-GameSetting 'frame_generator' 'dlss' }
+        if ("$($g['frame_generation'])" -notmatch '^[2-6]x$') { Set-GameSetting 'frame_generation' '6x' }
+        return 'Dynamic frame generation on: DLSS upscaling and DLSS frame generation (up to 6x) were turned on with it'
+    }
+}
+
+# --- settings.ini (the game's / F10's) -------------------------------------------------------------
+function Get-GameSettingsFile { Join-Path $P.Data "$TitleId\settings.ini" }
+function Read-SettingsComments([string]$file) {
+    # sections of options from the comments: "; Title. What it does." "; Values: a, b. Takes effect ... LARP_X wins over it."
+    $out = New-Object System.Collections.ArrayList
+    if (-not (Test-Path -LiteralPath $file)) { return ,$out.ToArray() }
+    $sec = $null; $title = $null; $desc = $null; $vals = $null; $effect = $null; $envv = $null; $pending = $null
+    foreach ($l in [IO.File]::ReadAllLines($file)) {
+        if ($l -match '^\s*\[([^\]]+)\]') { $sec = [ordered]@{ name = $matches[1]; items = (New-Object System.Collections.ArrayList) }; [void]$out.Add($sec); $pending = $null; continue }
+        if (-not $sec) { continue }
+        if ($l -match '^;\s*Values:\s*(.*)$') {
+            $rest = $matches[1]
+            $m = [regex]::Match($rest, '^(.*?)\.\s+(Takes effect.*)$')
+            $list = if ($m.Success) { $m.Groups[1].Value } else { $rest.TrimEnd('.') }
+            $tail = if ($m.Success) { $m.Groups[2].Value } else { '' }
+            $vals = @($list -split ',\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            $em = [regex]::Match($tail, '(LARP_\w+) wins over it'); $envv = if ($em.Success) { $em.Groups[1].Value } else { $null }
+            $effect = if ($tail -match 'at once|immediately') { 'live' } elseif ($tail -match 'next start|restart') { 'restart' } else { '' }
+            if ($pending) { $pending.values = $vals; $pending.effect = $effect; $pending.env = $envv }
+            continue
+        }
+        if ($l -match '^;\s*(.+)$') {
+            $t = $matches[1]
+            $m = [regex]::Match($t, '^([^.]{2,60}?)\.\s+(.*)$')
+            if ($m.Success -and -not ($t -match '^(The compatibility|`default`|each change|default this|\(each option)')) {
+                $pending = [ordered]@{ key = $null; title = $m.Groups[1].Value.Trim(); desc = $m.Groups[2].Value.Trim(); values = @(); effect = ''; env = $null; value = 'default' }
+                [void]$sec.items.Add($pending)
+            }
+            continue
+        }
+        if ($l -match '^\s*([a-z0-9_]+)\s*=\s*(.*?)\s*$') {
+            if ($pending -and -not $pending.key) { $pending.key = $matches[1]; $pending.value = $matches[2] }
+            else { [void]$sec.items.Add([ordered]@{ key = $matches[1]; title = $matches[1]; desc = ''; values = @(); effect = ''; env = $null; value = $matches[2] }) }
+            $pending = $null
+        }
+    }
+    ,$out.ToArray()
+}
+function Get-GameSettings([string]$b) {
+    # the live file's values and comments; options it lists without a key line get theirs from LMB's template
+    # (matched by title), which also stands in when the game hasn't made the file yet
+    $tplF = Join-Path (Get-BuildBin 'lmb') 'settings-template.ini'
+    if (-not (Test-Path -LiteralPath $tplF)) { $tplF = Join-Path $P.App 'templates\settings-template.ini' }
+    $tpl = Read-SettingsComments $tplF
+    $byTitle = @{}; foreach ($s in $tpl) { foreach ($i in $s.items) { if ($i.key) { $byTitle["$($s.name)|$($i.title)"] = $i } } }
+    $file = Get-GameSettingsFile
+    $live = if (Test-Path -LiteralPath $file) { Read-SettingsComments $file } else { $null }
+    $src = if ($live -and $b -eq 'vodka') { $live } else { $tpl }
+    $liveVals = @{}
+    if ($live) { foreach ($s in $live) { foreach ($i in $s.items) { if ($i.key) { $liveVals[$i.key] = $i.value } } } }
+    $names = @{ picture = 'Picture'; untested = 'Untested (may change nothing)'; layer = 'Compatibility layer' }
+    $res = @(foreach ($s in $src) {
+        $items = @(foreach ($i in $s.items) {
+            $k = $i.key; if (-not $k) { $t = $byTitle["$($s.name)|$($i.title)"]; if ($t) { $k = $t.key } }
+            if (-not $k -or -not $i.values.Count) { continue }
+            $v = if ($liveVals.ContainsKey($k)) { $liveVals[$k] } else { 'default' }
+            $d = ($i.desc -split '(?<=\.)\s+' | Select-Object -First 2) -join ' '
+            [ordered]@{ key = $k; label = $i.title; hint = $d; full = $i.desc; choices = @($i.values | ForEach-Object { [ordered]@{ label = $(if ($_ -eq 'default') { 'Game default' } else { $_ }); value = $_ } }); default = 'default'; value = $v; effect = $i.effect; env = $i.env }
+        })
+        if ($items.Count) { [ordered]@{ page = $(if ($names.Contains($s.name)) { $names[$s.name] } else { $s.name }); title = $(if ($names.Contains($s.name)) { $names[$s.name] } else { $s.name }); items = $items } }
+    })
+    @{ groups = $res; file = $file; exists = [bool]$live }
+}
+function Get-MonitorSize {
+    # the main screen's size in pixels, e.g. 2560x1440 (once per run: the video card query takes a moment)
+    if ($script:MonitorSize) { return $script:MonitorSize }
+    $script:MonitorSize = try {
+        $c = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { $_.CurrentHorizontalResolution -gt 0 }) | Select-Object -First 1
+        if ($c) { "$($c.CurrentHorizontalResolution)x$($c.CurrentVerticalResolution)" } else { '' }
+    } catch { '' }
+    $script:MonitorSize
+}
+function Get-GameValues {
+    # the game's settings file: key -> value (the last line of a key wins, as in the game; comments after a value dropped)
+    $out = @{}
+    $f = Get-GameSettingsFile
+    if (-not (Test-Path -LiteralPath $f)) { return $out }
+    foreach ($l in [IO.File]::ReadAllLines($f)) { if ($l -match '^\s*([a-z0-9_]+)\s*=\s*(.*?)\s*$') { $out[$matches[1]] = ($matches[2] -replace '\s*[;#].*$', '').Trim() } }
+    $out
+}
+function Set-GameSetting([string]$key, [string]$value) {
+    $file = Get-GameSettingsFile
+    if (-not (Test-Path -LiteralPath $file)) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
+        $tplF = Join-Path (Get-BuildBin 'lmb') 'settings-template.ini'; if (-not (Test-Path -LiteralPath $tplF)) { $tplF = Join-Path $P.App 'templates\settings-template.ini' }
+        Copy-Item -LiteralPath $tplF -Destination $file
+    }
+    $t = [IO.File]::ReadAllText($file)
+    $nl = if ($t -match "`r`n") { "`r`n" } else { "`n" }
+    $re = '(?m)^(\s*' + [regex]::Escape($key) + '\s*=)[^\r\n]*'
+    if ($t -match $re) { $t = [regex]::Replace($t, $re, { param($m) $m.Groups[1].Value + ' ' + $value }, 1) }
+    else {
+        # no key line: after its comment block (found by the LMB template's title for it), else at the end
+        $tplF = Join-Path $P.App 'templates\settings-template.ini'
+        $title = $null; foreach ($s in (Read-SettingsComments $tplF)) { foreach ($i in $s.items) { if ($i.key -eq $key) { $title = $i.title } } }
+        $at = -1
+        if ($title) { $m = [regex]::Match($t, '(?m)^;\s*' + [regex]::Escape($title) + '\.[^\r\n]*\r?\n;\s*Values:[^\r\n]*\r?\n'); if ($m.Success) { $at = $m.Index + $m.Length } }
+        if ($at -ge 0) { $t = $t.Substring(0, $at) + "$key = $value$nl" + $t.Substring($at) } else { $t = $t.TrimEnd("`r", "`n") + $nl + "$key = $value$nl" }
+    }
+    [IO.File]::WriteAllText($file, $t, $utf8)
+}
+
+# --- settings both builds share ---------------------------------------------------------------------
+# The mouse and keyboard keys are one file for both (bindings.ini in the install folder, passed to
+# each build at Play), saves and the in-game settings are one folder. These launch settings mean the
+# same in both: changing one in either build changes it in the other.
+# The settings vodka and LMB share: changing one changes the other. v / l: the key in vodka's settings and
+# in LMB's options.ini; vl: vodka's value -> LMB's; rv: LMB's value -> vodka's (where it isn't just vl reversed)
+$script:SharedSettings = @(
+    @{ v = 'console'; l = '_console'; vl = @{ 'series-x' = 'x'; 'series-s' = 's' } }
+    @{ v = 'skipIntro'; l = 'movies'; vl = @{ on = 'intro'; off = 'off' }; rv = @{ intro = 'on'; once = 'on'; all = 'on'; off = 'off' } }
+    @{ v = 'vsync'; l = 'vsync'; vl = @{ on = 'on'; off = 'off' }; rv = @{ on = 'on'; off = 'off'; default = 'off' } }
+    @{ v = 'allowTearing'; l = 'no_tearing'; vl = @{ on = 'default'; off = 'on' }; rv = @{ default = 'on'; off = 'on'; on = 'off' } }
+    @{ v = 'dlssPreset'; l = 'dlss_preset'; vl = @{ default = 'default'; J = 'j'; K = 'k'; L = 'l'; M = 'm' } }
+    @{ v = 'weatherFix'; l = 'weather_fix'; vl = @{ on = 'on'; off = 'off' } }
+    @{ v = 'useMfgUnlocker'; l = 'mfg_unlocker'; vl = @{ on = 'auto'; off = 'off' }; rv = @{ auto = 'on'; on = 'on'; off = 'off' } }
+    @{ v = 'streamBudget'; l = 'stream_budget'; vl = @{ default = 'default'; '5000' = '5000'; '4000' = '4000' } }
+    @{ v = 'cardBudget'; l = 'card_budget'; vl = @{ default = 'default'; '16000' = '16384'; '12000' = '12288'; '10000' = '10240'; '8000' = '8192' } }
+    @{ v = 'gpuCrashDiagnostics'; l = 'gpu_debug'; vl = @{ on = 'on'; off = 'off' } }
+    @{ v = 'dsTriggers'; l = 'ds_triggers'; vl = @{ on = 'auto'; off = 'off' } }
+    @{ v = 'dsHaptics'; l = 'ds_haptics'; vl = @{ on = 'auto'; off = 'off' } }
+    @{ v = 'dsTriggerStrength'; l = 'ds_trigger_strength'; vl = @{ weak = 'weak'; medium = 'medium'; strong = 'strong' } }
+    @{ v = 'dsLightbar'; l = 'ds_lightbar'; vl = @{ dynamic = 'game'; off = 'off'; red = 'red'; amber = 'amber'; magenta = 'magenta'; white = 'white' } }
+    @{ v = 'resolution'; l = 'game:resolution'; vl = @{ default = 'default'; '3840x2160' = '3840x2160'; '3440x1440' = '3440x1440'; '2560x1440' = '2560x1440'; '1920x1080' = '1920x1080'; '1664x936' = '1664x936'; '1280x720' = '1280x720' } }
+    @{ v = 'frameRate'; l = 'game:frame_rate'; vl = @{ game = 'default'; '30' = '30'; '40' = '40'; '60' = '60'; '120' = '120'; unlimited = 'unlimited' } }
+    @{ v = 'ultimateEdition'; l = '_own:9PN4LLBR8RCH'; vl = @{ on = 'on'; off = 'off' } }
+    @{ v = 'viceCityPack'; l = '_own:9PLVSSH8849X'; vl = @{ on = 'on'; off = 'off' } }
+)
+function Get-SharedKeys([string]$b) { @($SharedSettings | ForEach-Object { if ($b -eq 'vodka') { $_.v } else { $_.l } }) }
+function Get-SharedMatch($s, [string]$from, [string]$value) {
+    # the other build's value for this one, or $null where it has none to match
+    if ($from -eq 'vodka') { if ($s.vl.ContainsKey($value)) { return $s.vl[$value] }; return $null }
+    if ($s.rv) { if ($s.rv.ContainsKey($value)) { return $s.rv[$value] }; return $null }
+    foreach ($k in $s.vl.Keys) { if ($s.vl[$k] -ceq $value) { return $k } }
+    $null
+}
+function Set-SharedValue($s, [string]$to, [string]$value) {
+    if ($to -eq 'lmb') {
+        if (Test-BuildInstalled 'lmb') { [void](Set-LmbValue $s.l $value) } else { $st = Get-BuildState 'lmb'; $st.settings[$s.l] = $value; Save-BuildState 'lmb' $st }
+    } else { $st = Get-BuildState 'vodka'; $st.settings[$s.v] = $value; Save-BuildState 'vodka' $st }
+}
+function Sync-SharedSetting([string]$from, [string]$key, [string]$value) {
+    foreach ($s in $SharedSettings) {
+        $mine = if ($from -eq 'vodka') { $s.v } else { $s.l }
+        if ($mine -ne $key) { continue }
+        $m = Get-SharedMatch $s $from $value
+        if ($null -ne $m) { Set-SharedValue $s $(if ($from -eq 'vodka') { 'lmb' } else { 'vodka' }) $m }
+        return
+    }
+}
+function Get-BuildSettingValues([string]$b) {
+    if ($b -eq 'vodka') { $st = Get-BuildState 'vodka'; $vals = @{}; foreach ($g in Get-VodkaSchema) { foreach ($i in $g.items) { $vals[$i.key] = [string](Get-Opt $st.settings $i.key $i.default) } }; return $vals }
+    $v = Get-LmbValues; $defs = @{}
+    foreach ($g in @(Get-LmbSchemaCached)) { foreach ($i in @($g.items)) { $defs[$i.key] = [string]$i.default } }
+    $vals = @{}; foreach ($s in $SharedSettings) { $vals[$s.l] = [string](Get-Opt $v $s.l (Get-Opt $defs $s.l '')) }
+    $vals
+}
+function Sync-AllShared([string]$from) {
+    # every shared setting copied from one build to the other (Settings > "Match vodka" / "Match LMB")
+    $to = if ($from -eq 'vodka') { 'lmb' } else { 'vodka' }
+    $src = Get-BuildSettingValues $from; $dst = Get-BuildSettingValues $to
+    $n = 0
+    foreach ($s in $SharedSettings) {
+        $k = if ($from -eq 'vodka') { $s.v } else { $s.l }; $k2 = if ($to -eq 'vodka') { $s.v } else { $s.l }
+        if (-not $src.ContainsKey($k)) { continue }
+        $m = Get-SharedMatch $s $from $src[$k]
+        if ($null -eq $m -or "$($dst[$k2])" -ceq "$m") { continue }
+        if ($s.l -like '_own:*' -and $m -eq 'off') { continue }   # an add-on you said you own is never switched off by a match
+        Set-SharedValue $s $to $m; $n++
+    }
+    Log "  settings: $n matched from $from to $to"
+    $n
+}

@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Q6</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
+<link rel="icon" type="image/png" sizes="256x256" href="q6.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="q6.css">
+</head>
+<body data-build="vodka">
+<div class="sky" aria-hidden="true"><div class="sun"></div><div class="grid"></div><div class="grain"></div></div>
+
+<aside class="rail">
+  <div class="brand"><img src="q6.png" alt=""><span>Q6</span></div>
+  <nav>
+    <button data-page="play" class="on"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg><span>Play</span></button>
+    <button data-page="mods"><svg viewBox="0 0 24 24"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5zM12 12l8-4.5M12 12v9M12 12 4 7.5"/></svg><span>Mods</span><i class="badge" id="updBadge" hidden></i></button>
+    <button data-page="settings"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Settings</span></button>
+    <button data-page="saves"><svg viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg><span>Saves</span></button>
+    <button data-page="backups"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg><span>Backups</span></button>
+    <button data-page="tools"><svg viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0-5.3 5.3L4 17l3 3 5.2-5.2a4 4 0 0 0 5.3-5.3l-2.5 2.5-2.5-.5-.5-2.5z"/></svg><span>Tools</span></button>
+  </nav>
+  <div class="rail-foot">
+    <button data-page="q6" title="Q6 settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg><span>Q6</span></button>
+    <div class="ver" id="q6ver"></div>
+  </div>
+</aside>
+
+<main>
+  <!-- PLAY -->
+  <section class="page on" id="page-play">
+    <header class="hero">
+      <div class="eyebrow">Game build &middot; <span id="heroBuildLong">vodka</span></div>
+      <h1 class="title"><span>Ready</span> when you are.</h1>
+      <p class="sub" id="heroSub">Pick a build, check your mods, and play.</p>
+    </header>
+
+    <div class="builds" id="buildCards"></div>
+
+    <div class="playrow">
+      <button class="play" id="playBtn"><span class="play-ico"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg></span><span class="play-txt" id="playTxt">Play</span></button>
+      <div class="playmeta">
+        <div class="chips" id="chips"></div>
+        <div class="buildbar" id="buildbar" hidden>
+          <div class="bb-top"><span id="bbWhat">Building shaders</span><span id="bbNum"></span></div>
+          <div class="bar"><i id="bbFill"></i></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="loadout" id="loadout">
+      <div class="lo-head"><h3>Loading with the game</h3><button class="btn small ghost" id="loMods">Manage mods</button></div>
+      <div class="lo-grid" id="loGrid"></div>
+    </div>
+  </section>
+
+  <!-- MODS -->
+  <section class="page" id="page-mods">
+    <div class="pagehead">
+      <div><h2>Mods</h2><p class="muted" id="modsSub">Versions, updates and our compatibility patches for <b class="bname">vodka</b>.</p></div>
+      <div class="actions">
+        <button class="btn ghost" id="addModBtn">Add a mod</button>
+        <button class="btn ghost" id="undoBtn" title="Put back what the last update replaced">Undo last update</button>
+        <button class="btn ghost" id="checkBtn">Check for updates</button>
+        <button class="btn primary" id="updAllBtn" hidden>Update all</button>
+      </div>
+    </div>
+    <div class="checked muted" id="checkedAt"></div>
+    <div class="mods" id="modList"></div>
+    <div class="pending" id="pending" hidden>
+      <span id="pendingTxt"></span>
+      <button class="btn ghost" id="pendingReset">Reset</button>
+      <button class="btn primary" id="pendingApply">Apply</button>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="page" id="page-settings">
+    <div class="pagehead">
+      <div><h2>Settings</h2><p class="muted" id="setSub"></p></div>
+      <div class="actions">
+        <div class="seg" id="setScope"><button data-scope="launch" class="on">Launch</button><button data-scope="game">In-game (F10)</button></div>
+        <button class="btn" id="setMatch" hidden></button>
+        <input class="search" id="setSearch" placeholder="Search settings" type="search">
+      </div>
+    </div>
+    <div class="settabs" id="setTabs"></div>
+    <div class="setlist" id="setList"></div>
+  </section>
+
+  <!-- SAVES -->
+  <section class="page" id="page-saves">
+    <div class="pagehead">
+      <div><h2>Saves</h2><p class="muted">Every save profile, its slots and autosave, and SixM's free-roam save. Both builds use the same saves.</p></div>
+      <div class="actions">
+        <button class="btn ghost" id="saveImport">Import saves</button>
+        <button class="btn ghost" id="saveBackup">Back up now</button>
+        <button class="btn primary" id="saveNew">New profile</button>
+      </div>
+    </div>
+    <div class="saves">
+      <div class="profiles" id="profiles"></div>
+      <div class="slots card" id="slots"></div>
+    </div>
+  </section>
+
+  <!-- BACKUPS -->
+  <section class="page" id="page-backups">
+    <div class="pagehead">
+      <div><h2>Backups</h2><p class="muted">What Q6 set aside: files updates replaced, mods you removed, and your saves from before a build switch or an update. Restore any of them.</p></div>
+      <div class="actions">
+        <button class="btn ghost" id="bkOpen">Open folder</button>
+        <button class="btn ghost" id="bkClean">Clean up now</button>
+      </div>
+    </div>
+    <div class="bk-top">
+      <div class="card bk-use" id="bkUse"></div>
+      <div class="card bk-lim" id="bkLim"></div>
+    </div>
+    <div class="seg bk-filter" id="bkFilter">
+      <button data-f="all" class="on">All</button><button data-f="update">Updates</button><button data-f="removed">Removed mods</button><button data-f="saves">Saves</button>
+    </div>
+    <div class="bk-list" id="bkList"></div>
+  </section>
+
+  <!-- TOOLS -->
+  <section class="page" id="page-tools">
+    <div class="pagehead"><div><h2>Tools</h2><p class="muted">Everything the <b class="bname">vodka</b> launcher can do, in one place.</p></div></div>
+    <div class="tools" id="toolGrid"></div>
+  </section>
+
+  <!-- Q6 -->
+  <section class="page" id="page-q6">
+    <div class="pagehead"><div><h2>Q6</h2><p class="muted">The launcher itself: folders, updates and shortcuts.</p></div></div>
+    <div class="tools" id="q6Grid"></div>
+  </section>
+</main>
+
+<!-- the task panel -->
+<div class="job" id="job" hidden>
+  <div class="job-top"><b id="jobTitle"></b><button class="x" id="jobClose" title="Hide">&times;</button></div>
+  <div class="job-step" id="jobStep"></div>
+  <div class="bar"><i id="jobFill"></i></div>
+  <details><summary>Details</summary><pre id="jobLog"></pre></details>
+  <div class="job-notes" id="jobNotes"></div>
+  <div class="job-btns" id="jobBtns"></div>
+</div>
+
+<!-- first start -->
+<div class="setup" id="setup" hidden>
+  <div class="setup-card">
+    <img src="q6.png" class="setup-logo" alt="">
+    <div id="setupBody"></div>
+  </div>
+</div>
+
+<div class="modal" id="modal" hidden><div class="modal-card" id="modalCard"></div></div>
+<div class="toast" id="toast" hidden></div>
+<script src="q6.js"></script>
+</body>
+</html>

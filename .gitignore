@@ -1,0 +1,15 @@
+# build output
+bin/
+obj/
+out/
+launcher/Setup/payload.zip
+*.zip
+*.exe
+
+# never commit game files or anything extracted from a game
+assets/game.ico
+app/templates/vise-profiles/*.json
+!app/templates/vise-profiles/natives.example.json
+*.rpf
+*.dll
+*.asi
