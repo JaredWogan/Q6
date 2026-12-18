@@ -116,6 +116,7 @@ Q6 only installs and manages other people's work. All credit for it goes to thei
 - **SixM** by [traidy2222](https://github.com/traidy2222/sixm)
 - **Variable Weather Everywhere** by [Adstar123](https://github.com/Adstar123/VarIable-Weather-Everywhere)
 - **SumoNoir Achievements** by [Sumo1433](https://github.com/Sumo1433/SumoNoir-Achievements)
+- **PandaMart** by [Leering](https://github.com/Leering/PandaMart)
 - **Emotes** mod by [skicarver522](https://github.com/skicarver522)
 - **Custom Radio** fork by [JaredWogan](https://github.com/JaredWogan)
 - **Ignition** by [femurfracture](https://github.com/femurfracture/Ignition), which inspired Q6 and whose setup Q6 can import
