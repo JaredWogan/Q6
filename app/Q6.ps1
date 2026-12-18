@@ -292,6 +292,16 @@ $script:quit = $false; $script:restart = $false
 $script:lastGameCheck = [DateTime]::MinValue; $script:gameWasRunning = $false
 $script:lastAutoCheck = Get-Date      # the window's own check at start comes first
 try { Import-IgnitionPlaytime } catch { Log "  playtime import: $($_.Exception.Message)" }
+# Q6's TEMP folder is only for a running task: anything left there (a task that was stopped) goes at start
+try {
+    $lk = Join-Path $P.Run 'job.lock'; $busy = $false
+    if (Test-Path -LiteralPath $lk) { $pidL = Get-Content -LiteralPath $lk -TotalCount 1; $busy = [bool]($pidL -and (Get-Process -Id $pidL -ErrorAction SilentlyContinue)) }
+    if (-not $busy -and (Test-Path -LiteralPath $P.Temp)) {
+        $old = @(Get-ChildItem -LiteralPath $P.Temp -Force -ErrorAction SilentlyContinue)
+        foreach ($d in $old) { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($old.Count) { Log "  TEMP emptied ($($old.Count) leftover item(s))" }
+    }
+} catch { Log "  TEMP cleanup: $($_.Exception.Message)" }
 $script:iconWatchUntil = [DateTime]::MinValue; $script:lastIconCheck = [DateTime]::MinValue
 $started = Get-Date
 Open-Window "http://127.0.0.1:$Port/?t=$token"

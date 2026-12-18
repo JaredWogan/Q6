@@ -267,6 +267,9 @@ $parts['lmb'] = @{
     }
     Apply   = { param($rel)
         $dir = Expand-Asset (Get-Asset $rel 'lmb') 'lmb'
+        if (-not (Get-ChildItem -LiteralPath $dir -Recurse -Filter 'launch.ps1' -Force | Select-Object -First 1) -and (Get-ChildItem -LiteralPath $dir -Recurse -Filter 'larp-launcher.exe' -Force | Select-Object -First 1)) {
+            throw "$($rel.Tag) is the new LMB package (its own larp-launcher.exe and lmb.toml settings, no launch.ps1). Q6 can't run that one yet, so nothing was changed."
+        }
         $root = Split-Path -Parent (Find-Root $dir 'launch.ps1')      # ...\bin\launch.ps1 -> the package folder
         # your files stay: settings, keys, the game folder, saves, caches. Q6's VISE stays when Q6 put one in.
         $viseOurs = Test-Path -LiteralPath (Join-Path $bin 'vise-bundle.json')

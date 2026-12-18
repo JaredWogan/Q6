@@ -262,6 +262,8 @@ try {
     $J.state = 'failed'; $J.error = $_.Exception.Message
     Log "  job FAILED: $($_.Exception.Message)`n$($_.ScriptStackTrace)"
 } finally {
+    # every download and unpacked folder of this task (each build switch made its own q6-<time> folder)
+    foreach ($d in @(Get-ChildItem -LiteralPath $P.Temp -Directory -Filter 'q6-*' -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue }
     $J.ended = (Get-Date).ToString('s')
     Write-Job -Force
     Remove-Item -LiteralPath (Join-Path $P.Run 'job.lock') -Force -ErrorAction SilentlyContinue
