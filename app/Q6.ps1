@@ -290,6 +290,7 @@ function Test-WindowAlive {
 }
 $script:quit = $false; $script:restart = $false
 $script:lastGameCheck = [DateTime]::MinValue; $script:gameWasRunning = $false
+$script:lastAutoCheck = Get-Date      # the window's own check at start comes first
 try { Import-IgnitionPlaytime } catch { Log "  playtime import: $($_.Exception.Message)" }
 $script:iconWatchUntil = [DateTime]::MinValue; $script:lastIconCheck = [DateTime]::MinValue
 $started = Get-Date
@@ -330,6 +331,18 @@ try {
                 $sw.Restart()
                 Update-Discord      # Discord Rich Presence: what Q6 is doing (if it is on and Discord runs)
                 if ($sw.ElapsedMilliseconds -gt 2000) { Log "  slow: Discord took $($sw.ElapsedMilliseconds) ms" }
+            }
+            # updates: checked again every 15 minutes while Q6 is open (quietly; the Play page shows what it finds)
+            if (((Get-Date) - $script:lastAutoCheck).TotalMinutes -ge 1) {
+                $script:lastAutoCheck = Get-Date
+                try {
+                    $ck = $null; try { $ck = [datetime]::Parse((Get-ReleaseCache)['_checked']) } catch {}
+                    $busy = $false; $lk = Join-Path $P.Run 'job.lock'
+                    if (Test-Path -LiteralPath $lk) { $pidL = Get-Content -LiteralPath $lk -TotalCount 1; $busy = [bool]($pidL -and (Get-Process -Id $pidL -ErrorAction SilentlyContinue)) }
+                    if ([bool](Get-Opt $Cfg.app 'autoUpdate' $true) -and [bool](Get-Opt $Cfg.app 'setupDone' $false) -and -not $busy -and (-not $ck -or ((Get-Date) - $ck).TotalMinutes -ge 15)) {
+                        [void](Start-Q6Job 'check' 'Checking for updates' $null); Log '  update check (every 15 minutes)'
+                    }
+                } catch { Log "  update check: $($_.Exception.Message)" }
             }
             # the window is gone (no heartbeat for 12 s after it first spoke, or none within 90 s of the start)
             $quiet = ((Get-Date) - $lastBeat).TotalSeconds

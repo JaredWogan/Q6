@@ -84,6 +84,14 @@ function renderPlay() {
   add(`Saves: <b>${esc(S.saveProfile)}</b>`, '', () => go('saves'));
   if (!S.gameDir) add(`<span class="dot"></span><b>Find the game</b>`, 'warn', askGameDir);
   if (S.lastPlay) add(`Last played <b>${ago(S.lastPlay)}</b>`);
+  const us = $('#updStrip'); us.hidden = !(bi.installed && S.updates);
+  if (!us.hidden) {
+    $('#updTxt').textContent = `${S.updates} update${S.updates > 1 ? 's' : ''} available`;
+    $('#updSub').textContent = S.running ? `for ${bi.long}: install after you close the game` : `for ${bi.long}`;
+    $('#updGo').disabled = !!S.running;
+    $('#updGo').onclick = () => safe(() => startJob('autoupdate'));
+    $('#updSee').onclick = () => go('mods');
+  }
   const pb = $('#playBtn'), pt = $('#playTxt');
   pb.classList.toggle('running', !!S.running);
   if (!bi.installed) { pt.textContent = 'Install ' + bi.name; pb.disabled = false; }
@@ -663,8 +671,8 @@ window.addEventListener('unhandledrejection', e => report('window: ' + ((e.reaso
   clearInterval(creep); wait.remove();
   if (err) { document.body.innerHTML = '<div class="empty" style="margin:auto"><h3>Q6 lost its connection</h3><p>' + esc(err.message) + '</p><p>Close this window and start Q6 again. The details are in LOGS\\q6.log.</p></div>'; return; }
   go('play');
-  // an update check at start (quietly, at most every 6 hours)
-  if (S.setupDone && S.autoUpdate && (!S.checked || Date.now() - new Date(S.checked) > 6 * 3600e3) && !(S.job && S.job.state === 'running')) {
+  // an update check at start (quietly; Q6 checks again every 15 minutes while it is open)
+  if (S.setupDone && S.autoUpdate && (!S.checked || Date.now() - new Date(S.checked) > 15 * 60e3) && !(S.job && S.job.state === 'running')) {
     try { await api('check'); jobShown = null; watchJob(); } catch { }
   }
 })();
