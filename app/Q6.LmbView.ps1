@@ -197,6 +197,9 @@ function Set-LmbOwned([string]$id, [bool]$on) {
     $f = Get-LmbOptionsFile
     if (-not (Test-Path -LiteralPath $f)) { Copy-Item -LiteralPath (Join-Path $P.App 'templates\lmb-options.ini') -Destination $f }
     [void](Set-IniValue $f 'owned_addons' $(if ($ids.Count) { $ids -join ',' } else { 'none' }))
+    # LMB 0.7: its two add-on switches in lmb.toml
+    $tk = @{ '9PN4LLBR8RCH' = 'ultimate_edition'; '9PLVSSH8849X' = 'vice_city_pack' }
+    if ($tk.Contains($id)) { [void](Set-LmbTomlKey $tk[$id] $(if ($on) { 'on' } else { 'off' })) }
 }
 
 # --- the game's own settings (settings.ini, the F10 menu's) on the same six tabs ----------------------------

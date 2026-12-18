@@ -26,7 +26,7 @@ function Use-ShippedDefaults([string]$b) {
         $st = Get-BuildState 'vodka'; $sd = Get-ShippedDefaults 'vodka'; $n = 0
         foreach ($k in @($sd.Keys)) { if ($null -eq (Get-Opt $st.settings $k $null)) { $st.settings[$k] = [string]$sd[$k]; $n++ } }
         if ($n) { Save-BuildState 'vodka' $st; Log "  vodka: $n shipped default setting(s) filled in" }
-    } elseif ((Test-BuildInstalled 'lmb')) {
+    } elseif ((Test-BuildInstalled 'lmb') -and -not ((Test-LmbV7) -and (Test-Path -LiteralPath (Get-LmbTomlFile)))) {   # (0.7 makes lmb.toml from options.ini once)
         $st = Get-BuildState 'lmb'
         if (-not (Get-Opt $st.settings '_defaults' $null)) {
             $f = Get-LmbOptionsFile
@@ -197,10 +197,108 @@ function Import-VodkaSettings {
     $s
 }
 
+# --- LMB 0.7: lmb.toml -------------------------------------------------------------------------------
+# LMB 0.7 keeps every launcher setting (and the game's own) in one lmb.toml beside larp-launcher.exe,
+# made from options.ini, env.ini and settings.ini the first time it starts. Its keys keep their 0.6
+# names, in sections ([display], [graphics], [graphics.game], [controls], [addons], [ui], [overrides]).
+# Q6 reads and changes single key = value lines there and leaves the rest of the file as it is.
+function Test-LmbV7 {
+    $r = Get-BuildRoot 'lmb'
+    (Test-Path -LiteralPath (Join-Path $r 'bin\larp.exe')) -and (Test-Path -LiteralPath (Join-Path $r 'larp-launcher.exe')) -and -not (Test-Path -LiteralPath (Join-Path $r 'bin\launch.ps1'))
+}
+function Get-LmbTomlFile { Join-Path (Get-BuildRoot 'lmb') 'lmb.toml' }
+function ConvertFrom-TomlValue([string]$raw) {
+    $r = $raw.Trim()
+    if ($r -match '^"((?:[^"\\]|\\.)*)"') { return ($matches[1] -replace '\\(["\\])', '$1') }
+    if ($r -match "^'([^']*)'") { return $matches[1] }
+    $r = ($r -replace '\s+#.*$', '').Trim()
+    if ($r -eq 'true') { return 'on' }; if ($r -eq 'false') { return 'off' }
+    $r
+}
+function Read-TomlFlat([string]$file) {
+    # "section.key" -> value (strings unquoted, true / false as on / off)
+    $out = [ordered]@{}
+    if (-not (Test-Path -LiteralPath $file)) { return $out }
+    $sec = ''
+    foreach ($l in [IO.File]::ReadAllLines($file)) {
+        if ($l -match '^\s*\[\s*([A-Za-z0-9_.\-]+)\s*\]\s*(#.*)?$') { $sec = $matches[1]; continue }
+        if ($l -match '^\s*("?)([A-Za-z0-9_.\-]+)\1\s*=\s*(.+?)\s*$') { $out["$sec.$($matches[2])".TrimStart('.')] = ConvertFrom-TomlValue $matches[3] }
+    }
+    $out
+}
+function Find-TomlKey($flat, [string]$key, [switch]$Game) {
+    # where a 0.6 name lives in lmb.toml: the game's own keys first in [graphics.game]
+    $order = if ($Game) { @('graphics.game', 'graphics', 'display', 'controls', 'addons', 'ui') } else { @('display', 'graphics', 'controls', 'addons', 'ui', 'graphics.game') }
+    foreach ($sec in $order) { if ($flat.Contains("$sec.$key")) { return "$sec.$key" } }
+    $null
+}
+function Set-TomlValue([string]$file, [string]$section, [string]$key, [string]$value, [switch]$Create) {
+    # one key's value, written as the line already had it (string, true / false or number); $Create adds
+    # a missing key (as a literal string) to its section, and the section if it isn't there
+    $lines = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $file) { $lines.AddRange([string[]][IO.File]::ReadAllLines($file)) }
+    $sec = ''; $secEnd = -1; $hit = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $l = $lines[$i]
+        if ($l -match '^\s*\[\s*([A-Za-z0-9_.\-]+)\s*\]') { $sec = $matches[1]; continue }
+        if ($sec -eq $section) {
+            if ($l.Trim()) { $secEnd = $i }
+            if ($l -match ('^\s*"?' + [regex]::Escape($key) + '"?\s*=')) { $hit = $i }
+        }
+    }
+    $lit = { param($v) if ($v -notmatch "'" -and $v -notmatch '[\r\n]') { "'$v'" } else { '"' + ($v -replace '\\', '\\' -replace '"', '\"') + '"' } }
+    if ($hit -ge 0) {
+        $m = [regex]::Match($lines[$hit], '^(\s*"?[A-Za-z0-9_.\-]+"?\s*=\s*)(.*?)\s*$')
+        $old = $m.Groups[2].Value.Trim()
+        $nv = if ($old -match '^(true|false)\b' -and $value -in 'on', 'off', 'true', 'false') { $(if ($value -in 'on', 'true') { 'true' } else { 'false' }) }
+              elseif ($old -match '^-?\d+(\.\d+)?\b' -and $value -match '^-?\d+(\.\d+)?$') { $value }
+              elseif ($old.StartsWith("'")) { & $lit $value }
+              else { '"' + ($value -replace '\\', '\\' -replace '"', '\"') + '"' }
+        $new = $m.Groups[1].Value + $nv
+        if ($new -eq $lines[$hit]) { return $false }
+        $lines[$hit] = $new
+    } elseif ($Create) {
+        $line = "$key = $(& $lit $value)"
+        if ($secEnd -ge 0) { $lines.Insert($secEnd + 1, $line) }
+        else {
+            # a section with no lines yet: its header (found again) or a new one at the end
+            $hdr = -1; for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match ('^\s*\[\s*' + [regex]::Escape($section) + '\s*\]')) { $hdr = $i } }
+            if ($hdr -ge 0) { $lines.Insert($hdr + 1, $line) } else { if ($lines.Count -and $lines[$lines.Count - 1].Trim()) { $lines.Add('') }; $lines.Add("[$section]"); $lines.Add($line) }
+        }
+    } else { return $false }
+    [IO.File]::WriteAllText($file, (($lines -join "`r`n") + "`r`n"), $utf8)
+    $true
+}
+function Remove-TomlValue([string]$file, [string]$section, [string]$key) {
+    if (-not (Test-Path -LiteralPath $file)) { return }
+    $lines = [IO.File]::ReadAllLines($file); $sec = ''; $keep = New-Object System.Collections.Generic.List[string]; $gone = $false
+    foreach ($l in $lines) {
+        if ($l -match '^\s*\[\s*([A-Za-z0-9_.\-]+)\s*\]') { $sec = $matches[1] }
+        elseif ($sec -eq $section -and $l -match ('^\s*"?' + [regex]::Escape($key) + '"?\s*=')) { $gone = $true; continue }
+        $keep.Add($l)
+    }
+    if ($gone) { [IO.File]::WriteAllText($file, (($keep -join "`r`n") + "`r`n"), $utf8) }
+}
+function Set-LmbTomlKey([string]$key, [string]$value, [switch]$Game) {
+    # a 0.6 key changed in Q6 -> the same key in lmb.toml, where 0.7 has it (false: it has no such key)
+    if (-not (Test-LmbV7)) { return $false }
+    $f = Get-LmbTomlFile; if (-not (Test-Path -LiteralPath $f)) { return $false }
+    $at = Find-TomlKey (Read-TomlFlat $f) $key -Game:$Game
+    if (-not $at) { return $false }
+    $i = $at.LastIndexOf('.')
+    [void](Set-TomlValue $f $at.Substring(0, $i) $at.Substring($i + 1) $value)
+    $true
+}
+
 # --- LMB: options.ini ------------------------------------------------------------------------------
 function Get-LmbSchemaCached {
     $lp = Join-Path (Get-BuildBin 'lmb') 'launcher.ps1'
-    if (-not (Test-Path -LiteralPath $lp)) { return @() }
+    if (-not (Test-Path -LiteralPath $lp)) {
+        # LMB 0.7 has no launcher.ps1 to read: the 0.6 menu (the last one read, else Q6's copy), with only
+        # the keys its lmb.toml has (Get-LmbV7Groups)
+        foreach ($f in @((Join-Path $P.Run 'lmb-schema-v2.json'), (Join-Path $P.App 'templates\lmb-schema.json'))) { $c = Read-Json $f $null; if ($c -and $c.groups) { return ,@($c.groups) } }
+        return @()
+    }
     # LMB's own pages and wording, as its launcher has them (Q6.LmbView.ps1 sorts and words them for Q6)
     $cacheF = Join-Path $P.Run 'lmb-schema-v2.json'
     $stampV = (Get-Item -LiteralPath $lp).LastWriteTimeUtc.Ticks
@@ -239,10 +337,14 @@ function Get-LmbExtraGroup($groups) {
 }
 function Get-LmbValues {
     $v = Read-Ini (Get-LmbOptionsFile)
+    $tf = if (Test-LmbV7) { Read-TomlFlat (Get-LmbTomlFile) } else { $null }
+    if ($tf) { foreach ($k in @($v.Keys)) { $at = Find-TomlKey $tf $k; if ($at) { $v[$k] = $tf[$at] } }; foreach ($e in $tf.GetEnumerator()) { if ($e.Key -match '^(display|graphics|controls|addons|ui|graphics\.game)\.([^.]+)$' -and -not $v.Contains($matches[2])) { $v[$matches[2]] = $e.Value } } }
     $st = Get-BuildState 'lmb'
     $v['_console'] = Get-Opt $st.settings '_console' 'x'
     $own = Get-LmbOwned; foreach ($a in $OwnedAddons) { $v["_own:$($a.id)"] = $(if ($own -contains $a.id) { 'on' } else { 'off' }) }
+    if ($tf) { foreach ($p2 in @(@('9PN4LLBR8RCH', 'addons.ultimate_edition'), @('9PLVSSH8849X', 'addons.vice_city_pack'))) { if ($tf.Contains($p2[1]) -and $tf[$p2[1]] -in 'on', 'off') { $v["_own:$($p2[0])"] = $tf[$p2[1]] } } }
     foreach ($k in (Get-GameValues).GetEnumerator()) { $v["game:$($k.Key)"] = $k.Value }
+    if ($tf) { foreach ($e in $tf.GetEnumerator()) { if ($e.Key -match '^graphics\.game\.(.+)$') { $v["game:$($matches[1])"] = $e.Value } }; foreach ($gk in 'upscaler', 'upscaler_mode', 'frame_generator', 'frame_generation', 'resolution', 'frame_rate', 'dlss_preset', 'sharpen_mode', 'reflex') { $at = Find-TomlKey $tf $gk -Game; if ($at) { $v["game:$gk"] = $tf[$at] } } }
     # Ray Reconstruction kept as vodka spells it (see Sync-RayReconstruction): LMB's name for it is shown
     if ($v['game:upscaler'] -eq 'dlss' -and $v['game:ray_reconstruction'] -eq 'on') { $v['game:upscaler'] = 'dlss-rr' }
     $v
@@ -257,11 +359,17 @@ function Set-LmbValue([string]$key, [string]$value) {
         if ($gk -eq 'upscaler') { Set-GameSetting 'ray_reconstruction' $(if ($val -eq 'dlss-rr') { 'on' } else { 'off' }) }
         return
     }
-    if ($key -like '_*') { $st = Get-BuildState 'lmb'; $st.settings[$key] = $value; Save-BuildState 'lmb' $st; return }
+    if ($key -like '_*') {
+        $st = Get-BuildState 'lmb'; $st.settings[$key] = $value; Save-BuildState 'lmb' $st
+        # LMB 0.7 keeps the console in lmb.toml ([meta] console = series-x / series-s)
+        if ($key -eq '_console' -and (Test-LmbV7)) { $tf = Get-LmbTomlFile; $cur = (Read-TomlFlat $tf)['meta.console']; if ("$cur" -match '^series-') { [void](Set-TomlValue $tf 'meta' 'console' $(if ($value -eq 's') { 'series-s' } else { 'series-x' })) } }
+        return
+    }
     $f = Get-LmbOptionsFile
     if (-not (Test-Path -LiteralPath $f)) { Copy-Item -LiteralPath (Join-Path $P.App 'templates\lmb-options.ini') -Destination $f }
     if ($key -notmatch '^[A-Za-z_][\w.]*$') { throw "Not an option name: $key" }
     [void](Set-IniValue $f $key (($value -replace '[\r\n]+', ' ').Trim()))
+    [void](Set-LmbTomlKey $key (($value -replace '[\r\n]+', ' ').Trim()))
     if ($key -eq 'fg_target' -and $value -ne 'off') {
         # dynamic frame generation is DLSS's, and needs frame generation on with room to move: turned on with it
         $g = Get-GameValues
@@ -383,6 +491,8 @@ function Set-GameSetting([string]$key, [string]$value) {
         if ($at -ge 0) { $t = $t.Substring(0, $at) + "$key = $value$nl" + $t.Substring($at) } else { $t = $t.TrimEnd("`r", "`n") + $nl + "$key = $value$nl" }
     }
     [IO.File]::WriteAllText($file, $t, $utf8)
+    # LMB 0.7 keeps the game's settings in its lmb.toml too: the same change there
+    try { [void](Set-LmbTomlKey $key $value -Game) } catch { Log "  lmb.toml: $($_.Exception.Message)" }
 }
 
 # --- settings both builds share ---------------------------------------------------------------------

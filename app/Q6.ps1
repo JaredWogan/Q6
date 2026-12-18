@@ -140,10 +140,31 @@ function Get-SettingsPayload([string]$b) {
     $gameRows = @(); try { $gameRows = Get-GameTabRows 'lmb' } catch { Log "  game settings rows: $($_.Exception.Message)" }
     $groups = Convert-LmbGroups $raw $gameRows
     $extra = Get-LmbExtraGroup $raw; if ($extra) { $groups = @($groups) + @($extra) }
+    $notice = $null; $source = 'LMB''s options.ini (read from its own launcher)'
+    if (Test-LmbV7) {
+        # LMB 0.7: only what its lmb.toml has (the game's rows, add-ons and console always), plus its new keys
+        $tf = Read-TomlFlat (Get-LmbTomlFile)
+        $source = 'LMB 0.7''s lmb.toml'
+        if (-not $tf.Count) { $groups = @(); $notice = 'LMB 0.7 moves its settings into one file (lmb.toml) the first time it starts. Press Play once: LMB''s own window opens for its one-time setup. After that its settings show here.' }
+        else {
+            $shown = @{}
+            $groups = @(foreach ($g in $groups) {
+                $its = @($g.items | Where-Object { $_.key -match '^(game:|_own:|_console$)' -or (Find-TomlKey $tf $_.key) })
+                foreach ($i in $its) { $shown[($i.key -replace '^game:', '')] = $true }
+                if ($its.Count) { [ordered]@{ page = $g.page; title = $g.title; items = $its } }
+            })
+            $new = @(foreach ($e in $tf.GetEnumerator()) {
+                if ($e.Key -notmatch '^(display|graphics|controls|ui)\.([^.]+)$') { continue }
+                $k = $matches[2]; if ($shown.ContainsKey($k) -or $LmbHidden -contains $k) { continue }
+                [ordered]@{ key = $k; label = (Get-Culture).TextInfo.ToTitleCase(($k -replace '_', ' ')); type = 'line'; default = [string]$e.Value; hint = "New in LMB 0.7 ($($e.Key) in lmb.toml)." }
+            })
+            if ($new.Count) { $groups = @($groups) + @([ordered]@{ page = 'Advanced'; title = 'New in LMB 0.7'; items = $new }) }
+        }
+    }
     $v = Get-LmbValues
     $vals = [ordered]@{}; foreach ($g in $groups) { foreach ($i in $g.items) { $vals[$i.key] = Get-Opt $v $i.key $i.default } }
     $locks = [ordered]@{}; if ($weather) { $locks.weather_fix = 'Off while VarIable Weather is on' }
-    [ordered]@{ build = 'lmb'; groups = $groups; values = $vals; locks = $locks; shared = @(Get-SharedKeys 'lmb'); source = 'LMB''s options.ini (read from its own launcher)'; monitor = (Get-MonitorSize) }
+    [ordered]@{ build = 'lmb'; groups = $groups; values = $vals; locks = $locks; shared = @(Get-SharedKeys 'lmb'); source = $source; notice = $notice; monitor = (Get-MonitorSize) }
 }
 
 function Show-OpenFile([string]$title, [string]$filter, [string]$start) {
@@ -194,7 +215,7 @@ function Invoke-Api([string]$path, $body) {
         }
         '/api/game' { return Get-GameSettings (Get-Opt $body 'build' $b) }
         '/api/game/set' { Set-GameSetting $body.key "$($body.value)"; return @{ ok = $true } }
-        '/api/play' { Start-Q6Game; $script:iconWatchUntil = (Get-Date).AddMinutes(10); return @{ ok = $true } }
+        '/api/play' { $n = Start-Q6Game; $script:iconWatchUntil = (Get-Date).AddMinutes(10); return @{ ok = $true; note = $n } }
         '/api/tools' { return Get-ToolsInfo (Get-Opt $body 'build' $b) }
         '/api/runtimes' { return Start-Q6Job 'runtimes' 'Installing graphics runtimes' @{ build = $b; components = @($body.components) } }
         '/api/warmup' { return Start-Q6Job 'warmup' 'Warming up shaders' @{ build = 'vodka' } }

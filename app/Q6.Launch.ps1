@@ -110,6 +110,7 @@ function Start-Hidden([string]$exe, [string]$argLine, [string]$logPath, [hashtab
 function Q([string]$s) { '"' + $s + '"' }
 
 function Start-Q6Game {
+    $note = $null
     $b = Get-ActiveBuild
     Use-Build $b
     $game = Get-GameDir
@@ -138,21 +139,48 @@ function Start-Q6Game {
         $lr = Get-BuildRoot 'lmb'
         [IO.File]::WriteAllText((Join-Path $lr 'game-dir.txt'), $game, $utf8)
         Sync-ViseProfiles $bin
-        if ($weather) { $o = Get-LmbOptionsFile; if ((Read-Ini $o)['weather_fix'] -ne 'off') { [void](Set-IniValue $o 'weather_fix' 'off'); Log '  weather_fix off: VarIable Weather is on' } }
+        if ($weather) { $o = Get-LmbOptionsFile; if ((Read-Ini $o)['weather_fix'] -ne 'off') { [void](Set-IniValue $o 'weather_fix' 'off'); Log '  weather_fix off: VarIable Weather is on' }; [void](Set-LmbTomlKey 'weather_fix' 'off') }
         # env.ini: Q6's block (saves and keys in the install folder); lines of yours outside it stay and win
         $lenv = [ordered]@{ LARP_DATA_DIR = $P.Data; LARP_MNK_BINDINGS = $bind }
         # PandaMart's businesses and empire check the game's lock function (+0x4b40) before they run; LMB's
         # spin-lock speed-up (on by default) rewrites that function, so it stays off while PandaMart is on
         if ((& $parts['pandamart'].Present) -and -not (Test-PartOff 'pandamart')) { $lenv.LARP_TTAS_SPINFIX = '0'; Log '  LARP_TTAS_SPINFIX=0: PandaMart is on' }
         Set-EnvBlock (Join-Path $lr 'env.ini') $lenv
+        if (Test-LmbV7) { $note = Start-LmbV7 $lr $lenv $pf $game } else {
         $st = Get-BuildState 'lmb'
         $a = '-NoProfile -ExecutionPolicy Bypass -File ' + (Q (Join-Path $lr 'bin\launch.ps1')) + ' -ProgressFile ' + (Q $pf)
         if ((Get-Opt $st.settings '_console' 'x') -eq 's') { $a += ' -SeriesS' }
         $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         Log "Play (LMB): $ps $a"
         $null = Start-Hidden $ps $a (Join-Path $P.Logs 'play-lmb.log') @{} $lr
+        }
     }
     $Cfg.app.lastPlay = (Get-Date).ToString('s'); Save-Q6Config
+    $note
+}
+function Start-LmbV7([string]$lr, $lenv, [string]$pf, [string]$game) {
+    # LMB 0.7 starts through its own larp-launcher.exe, which reads lmb.toml. Its first start moves
+    # options.ini, env.ini (Q6's saves folder, keys file) and settings.ini into lmb.toml, in its own
+    # window: Q6 opens that window when there is no lmb.toml yet, and starts the game with --play after.
+    $exe = Join-Path $lr 'larp-launcher.exe'
+    $tf = Get-LmbTomlFile
+    $flat = Read-TomlFlat $tf
+    if (-not $flat.Count -or "$($flat['meta.setup_done'])" -ne 'on') {
+        Log "Play (LMB 0.7): first start, its own window for setup: $exe"
+        $psi = New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName = $exe; $psi.WorkingDirectory = $lr; $psi.UseShellExecute = $false
+        foreach ($k in $lenv.Keys) { if ($lenv[$k]) { $psi.EnvironmentVariables[$k] = "$($lenv[$k])" } }
+        [void][System.Diagnostics.Process]::Start($psi)
+        return 'LMB 0.7 opened its own window for a one-time setup (it moves your LMB settings into lmb.toml). If it asks for the game folder, pick ' + $game + '. Then press Play there, or close it and press Play in Q6.'
+    }
+    # Q6's environment as lmb.toml [overrides] (0.7 reads env.ini only once): saves, keys, and the rest
+    foreach ($k in $lenv.Keys) { if ($lenv[$k]) { [void](Set-TomlValue $tf 'overrides' $k "$($lenv[$k])" -Create) } }
+    if (-not $lenv.Contains('LARP_TTAS_SPINFIX')) { Remove-TomlValue $tf 'overrides' 'LARP_TTAS_SPINFIX' }
+    $genv = @{ LARP_PROGRESS_FILE = $pf; LARP_PRECOMPILE_PROGRESS = $pf }
+    foreach ($k in $lenv.Keys) { $genv[$k] = $lenv[$k] }
+    $a = '--play'
+    Log "Play (LMB 0.7): $exe $a"
+    $null = Start-Hidden $exe $a (Join-Path $P.Logs 'play-lmb.log') $genv $lr
+    $null
 }
 function Set-EnvBlock([string]$file, $vars) {
     $begin = '# >>> Q6: written by the Q6 launcher at each Play. Lines below the block win over it.'

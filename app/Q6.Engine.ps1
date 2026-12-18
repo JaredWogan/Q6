@@ -183,7 +183,8 @@ function Get-BuildBin([string]$b) { Join-Path (Get-BuildRoot $b) 'bin' }
 function Test-BuildInstalled([string]$b) {
     $bin = Get-BuildBin $b
     if ($b -eq 'vodka') { return (Test-Path -LiteralPath (Join-Path $bin 'vodka.exe')) -or (Test-Path -LiteralPath (Join-Path $bin 'larp.exe')) }
-    (Test-Path -LiteralPath (Join-Path $bin 'larp.exe')) -and (Test-Path -LiteralPath (Join-Path $bin 'launch.ps1'))
+    # 0.6: bin\launch.ps1 starts it; 0.7: its own larp-launcher.exe beside bin
+    (Test-Path -LiteralPath (Join-Path $bin 'larp.exe')) -and ((Test-Path -LiteralPath (Join-Path $bin 'launch.ps1')) -or (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $bin) 'larp-launcher.exe')))
 }
 function Get-ActiveBuild { $b = Get-Opt $Cfg 'build' 'vodka'; if ($Builds.Contains($b)) { $b } else { 'vodka' } }
 function Get-BuildState([string]$b) {
@@ -261,22 +262,35 @@ $parts['lmb'] = @{
     Present = { Test-BuildInstalled 'lmb' }
     Local   = {
         if ($state['lmb']) { return $state['lmb'] }
+        $vj = Join-Path $bin 'version.json'
+        if (Test-Path -LiteralPath $vj) { try { $vv = (Get-Content -LiteralPath $vj -Raw | ConvertFrom-Json).version; if ($vv) { return "v$vv" } } catch {} }
         $rd = Join-Path $ign 'README.md'
         if (Test-Path -LiteralPath $rd) { $m = [regex]::Match((Get-Content -LiteralPath $rd -TotalCount 3) -join ' ', 'v\d+\.\d+(\.\d+)?'); if ($m.Success) { return $m.Value } }
         $null
     }
     Apply   = { param($rel)
         $dir = Expand-Asset (Get-Asset $rel 'lmb') 'lmb'
-        if (-not (Get-ChildItem -LiteralPath $dir -Recurse -Filter 'launch.ps1' -Force | Select-Object -First 1) -and (Get-ChildItem -LiteralPath $dir -Recurse -Filter 'larp-launcher.exe' -Force | Select-Object -First 1)) {
-            throw "$($rel.Tag) is the new LMB package (its own larp-launcher.exe and lmb.toml settings, no launch.ps1). Q6 can't run that one yet, so nothing was changed."
+        $v06 = Get-ChildItem -LiteralPath $dir -Recurse -Filter 'launch.ps1' -Force | Where-Object { $_.Directory.Name -eq 'bin' } | Select-Object -First 1
+        if ($v06) { $root = Split-Path -Parent $v06.DirectoryName }      # 0.6: ...\bin\launch.ps1 -> the package folder
+        else {
+            # 0.7: larp-launcher.exe beside bin\larp.exe (it reads lmb.toml; no launch scripts)
+            $ll = Get-ChildItem -LiteralPath $dir -Recurse -Filter 'larp-launcher.exe' -Force | Where-Object { Test-Path -LiteralPath (Join-Path $_.DirectoryName 'bin\larp.exe') } | Select-Object -First 1
+            if (-not $ll) { throw 'Neither bin\launch.ps1 (LMB 0.6) nor larp-launcher.exe with bin\larp.exe (LMB 0.7) is in the download. Windows Security may have removed a file (see Windows Security > Protection history).' }
+            $root = $ll.DirectoryName
         }
-        $root = Split-Path -Parent (Find-Root $dir 'launch.ps1')      # ...\bin\launch.ps1 -> the package folder
+        $isV7 = -not $v06
         # your files stay: settings, keys, the game folder, saves, caches. Q6's VISE stays when Q6 put one in.
         $viseOurs = Test-Path -LiteralPath (Join-Path $bin 'vise-bundle.json')
         $keep = { param($r)
-            $r -match '^(options\.ini|env\.ini|bindings\.ini|controls\.ini|game-dir\.txt)$' -or $r -match '^(data|cache[^\\]*|logs)\\' -or
+            $r -match '^(options\.ini|env\.ini|bindings\.ini|controls\.ini|game-dir\.txt|lmb\.toml)$' -or $r -match '^(settings-backup|reports|artwork|screenshots|hdrcalibration)\\' -or $r -match '^(data|cache[^\\]*|logs)\\' -or
             ($viseOurs -and $r -match '^bin\\(xinput1_4\.dll|vise_core\.dll|vise-bundle\.json|vise\.ini|ViceHook\.dll|plugins\\vise-[^\\]+|plugins\\locales\\.*)$') }
         Copy-Tree $root $ign $keep
+        if ($isV7) {
+            # 0.6's start scripts go (into this update's backup; Undo puts them back): with bin\launch.ps1 there,
+            # 0.7's launcher would take the folder for a 0.6 install
+            $old = @('bin\launch.ps1', 'bin\launcher.ps1', 'bin\setup.ps1', 'bin\configure.ps1', 'bin\tracks.ps1', 'bin\gamesettings.ps1', 'bin\saves.ps1', 'bin\updater.ps1', 'bin\display.ps1', 'bin\buildview.ps1', 'bin\dlssversions.ps1', 'bin\hdrshots.ps1', 'launcher.cmd', 'configure.cmd', 'high-end-pc.cmd', 'ps5-pro.cmd', 'series-x.cmd', 'series-s.cmd')
+            foreach ($r in $old) { $f = Join-Path $ign $r; if ((Test-Path -LiteralPath $f -PathType Leaf) -and -not (Test-Path -LiteralPath (Join-Path $root $r))) { Backup-File $f; Remove-Item -LiteralPath $f -Force } }
+        }
         # bin\shader-replace is the release's exactly; a release without one (v0.6.3 on) translates every
         # shader natively, and a folder left from an older one would override that, so it goes
         Sync-ShaderReplace (Join-Path $root 'bin\shader-replace') (Join-Path $bin 'shader-replace') $rel.Tag

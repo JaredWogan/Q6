@@ -15,7 +15,7 @@ async function api(path, body) {
   if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
   return j;
 }
-function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, bad ? 6000 : 3000); }
+function toast(msg, bad, ms) { const t = $('#toast'); t.textContent = msg; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, ms || (bad ? 6000 : 3000)); }
 async function safe(fn) { try { return await fn(); } catch (e) { toast(e.message, true); } }
 function ago(iso) {
   if (!iso) return 'never'; const d = new Date(iso); const s = (Date.now() - d) / 1000;
@@ -131,7 +131,7 @@ $('#playBtn').onclick = () => safe(async () => {
   if (S.autoUpdate && S.updates) {
     return confirmBox('Updates are ready', `${S.updates} update${S.updates > 1 ? 's are' : ' is'} ready for ${esc(bi.long)}. Install ${S.updates > 1 ? 'them' : 'it'} first?`, 'Update, then play', async () => { await startJob('autoupdate', {}, { then: 'play' }); });
   }
-  await api('play'); toast('Starting ' + bi.long + ' ...'); setTimeout(refresh, 2500);
+  const pr = await api('play'); if (pr && pr.note) toast(pr.note, false, 15000); else toast('Starting ' + bi.long + ' ...'); setTimeout(refresh, 2500);
 });
 async function pickBuild(k) {
   if (k === S.build) return;
@@ -191,7 +191,7 @@ async function pollJob() {
   if (j.state === 'done' && !(j.notes || []).length && j.result !== 'restart') setTimeout(() => { if (jobShown === j.id) box.hidden = true; }, 2500);
   const after = jobAfter; jobAfter = null;
   await refresh();
-  if (j.state === 'done' && after && after.then === 'play') { await safe(() => api('play')); toast('Starting ...'); }
+  if (j.state === 'done' && after && after.then === 'play') { const pr = await safe(() => api('play')); if (pr && pr.note) toast(pr.note, false, 15000); else toast('Starting ...'); }
   if (page !== 'play') go(page);
 }
 $('#jobClose').onclick = () => $('#job').hidden = true;
@@ -306,6 +306,7 @@ function renderSettings() {
   const tabs = $('#setTabs'), list = $('#setList'); tabs.innerHTML = ''; list.innerHTML = '';
   // the two builds keep their shared settings in step on every change: no match button
   if (d.missing) { list.appendChild(h(`<div class="card empty"><h3>${esc(bl)} isn't installed</h3><p>Its settings are read from the build itself, so they show once it's installed.</p></div>`)); return; }
+  if (d.notice) list.appendChild(h(`<div class="card empty"><h3>Settings move to a new file</h3><p>${esc(d.notice)}</p></div>`));
   const pages = [...new Set(d.groups.map(g => g.page))];
   if (!setTab || !pages.includes(setTab)) setTab = pages[0];
   const q = $('#setSearch').value.trim().toLowerCase();
