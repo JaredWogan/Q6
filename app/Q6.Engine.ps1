@@ -496,12 +496,15 @@ function Get-PartRows([string]$b) {
             if ($present -and $v -eq $lv) { $m += 'installed' }
             if ($_.Pre) { $m += 'experimental' }
             [ordered]@{ tag = $_.Tag; marks = $m } })
+        # (plain variables: an empty $(...) went to the page as {} in Windows PowerShell 5.1)
+        $newTag = $null; if ($newest) { $newTag = [string]$newest.Tag }
+        $expTag = $null; if ($exp) { $expTag = [string]$exp.Tag }
         $extra = [ordered]@{}
         if ($k -eq 'emotes' -and $present) { $extra.poseOn = ((Get-EmotesPoseState) -eq 'on') }
         [void]$rows.Add([ordered]@{
             key = $k; title = $info.Title; kind = $info.Kind; desc = $info.Desc; patches = @($info.Patches); core = [bool]$pt.Core; custom = [bool]$pt.Custom
             repo = $pt.Repo; installed = $present; version = $local; enabled = -not (Test-PartOff $k)
-            hold = $hold; skip = $skip; update = $upd; newest = $(if ($newest) { $newest.Tag }); experimental = $(if ($exp) { $exp.Tag }); versions = $versions; error = $err; extra = $extra })
+            hold = $hold; skip = $skip; update = $upd; newest = $newTag; experimental = $expTag; versions = $versions; error = $err; extra = $extra })
     }
     ,$rows.ToArray()
 }

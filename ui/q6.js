@@ -225,7 +225,7 @@ function renderMods() {
         <div class="m-head"><span class="m-name">${esc(r.title)}</span><span class="tag ${r.custom ? 'added' : ''}">${r.custom ? 'Added from GitHub' : esc(r.kind)}</span>
           ${r.installed ? `<span class="tag">${esc(r.version || 'installed')}</span>` : '<span class="tag">not installed</span>'}
           ${r.update ? `<span class="tag upd">${esc(r.newest)} is out</span>` : ''}
-          ${r.experimental ? `<span class="tag exp" title="An experimental (pre-release) version. It isn't counted as an update: pick it in the version list to try it.">experimental ${esc(r.experimental)} available</span>` : ''}
+          ${typeof r.experimental === 'string' && r.experimental ? `<span class="tag exp" title="An experimental (pre-release) version. It isn't counted as an update: pick it in the version list to try it.">experimental ${esc(r.experimental)} available</span>` : ''}
           ${r.hold ? `<span class="tag hold">held at ${esc(r.hold)}</span>` : ''}
           ${r.error ? `<span class="tag err" title="${esc(r.error)}">couldn't check</span>` : ''}</div>
         <p class="m-desc">${esc(r.desc)}</p>
