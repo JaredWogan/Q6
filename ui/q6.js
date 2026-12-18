@@ -198,7 +198,7 @@ $('#jobClose').onclick = () => $('#job').hidden = true;
 
 // --- MODS ---------------------------------------------------------------------------------------
 let mods = null, pending = {};
-const tileColors = { 'Game build': ['var(--a1)', 'var(--a2)'], 'Mod loader': ['#9d7bff', '#5b7cff'], Trainer: ['#ff8a3d', '#ffc24b'], Audio: ['#ff3d8b', '#b14dff'], World: ['#3ee6a8', '#20b8e8'], Progress: ['#ffc24b', '#ff8a3d'], Multiplayer: ['#20d8e8', '#5b7cff'], Emotes: ['#ff5d9e', '#ff8a3d'] };
+const tileColors = { 'Game build': ['var(--a1)', 'var(--a2)'], 'Mod loader': ['#9d7bff', '#5b7cff'], Trainer: ['#ff8a3d', '#ffc24b'], Audio: ['#ff3d8b', '#b14dff'], World: ['#3ee6a8', '#20b8e8'], Progress: ['#ffc24b', '#ff8a3d'], Multiplayer: ['#20d8e8', '#5b7cff'], Emotes: ['#ff5d9e', '#ff8a3d'], Phone: ['#3ee6a8', '#ffc24b'] };
 async function loadMods() {
   await safe(async () => { mods = await api('mods'); pending = {}; renderMods(); });
 }

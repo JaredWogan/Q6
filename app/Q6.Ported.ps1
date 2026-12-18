@@ -332,6 +332,30 @@ $parts['sixm'] = @{
     }
 }
 
+$parts['pandamart'] = @{
+    Name = 'PandaMart'; Repo = 'Leering/PandaMart'; Asset = '^PandaMart-v[\d.]+\.zip$'; Mod = $true; NoVise = $true; NewMod = $true
+    Present = { [bool](Get-ChildItem -LiteralPath $binMods -Filter 'phonemod*.dll' -File -ErrorAction SilentlyContinue | Select-Object -First 1) }
+    Local   = { if ($state['pandamart']) { $state['pandamart'] } else { $f = Get-ChildItem -LiteralPath $binMods -Filter 'phonemod-v*.dll' -File -ErrorAction SilentlyContinue | Select-Object -First 1; if ($f -and $f.Name -match 'v([\d.]+)\.dll$') { "v$($Matches[1])" } } }
+    Apply   = { param($rel)
+        $dir = Expand-Asset (Get-Asset $rel 'pandamart') 'pandamart'
+        $dll = Get-ChildItem -LiteralPath $dir -Recurse -Filter 'phonemod*.dll' -File -Force | Select-Object -First 1
+        if (-not $dll) { throw 'phonemod dll is missing from the download. Windows Security may have removed it (see Windows Security > Protection history).' }
+        $src = $dll.DirectoryName
+        # only one PandaMart plugin may load (two hide map markers): older phonemod*.dll / phonemod.asi go to the backup
+        foreach ($d in @($binMods, $plugins, $bin)) {
+            foreach ($o in @(Get-ChildItem -LiteralPath $d -File -Force -ErrorAction SilentlyContinue | Where-Object { ($_.Name -like 'phonemod*.dll' -or $_.Name -eq 'phonemod.asi') -and $_.Name -ne $dll.Name })) {
+                Backup-File $o.FullName; Remove-Item -LiteralPath $o.FullName -Force
+            }
+        }
+        Put-File $dll.FullName (Join-Path $binMods $dll.Name)
+        # the photo catalog is replaced; your prices and settings in pandamart.ini stay
+        $cat = Join-Path $src 'catalog'
+        if (Test-Path -LiteralPath $cat) { Copy-Tree $cat (Join-Path $binMods 'catalog') $null }
+        $ini = Join-Path $binMods 'pandamart.ini'
+        if (-not (Test-Path -LiteralPath $ini) -and (Test-Path -LiteralPath (Join-Path $src 'pandamart.ini'))) { Put-File (Join-Path $src 'pandamart.ini') $ini }
+    }
+}
+
 $parts['emotes'] = @{
     Name = 'VI Emotes'; Repo = 'skicarver522/VI-Emotes'; Asset = '^VI-Emotes-v[\d.]+\.zip$'; Mod = $true; NewMod = $true
     Present = { [bool](Get-EmotesPoseState) }

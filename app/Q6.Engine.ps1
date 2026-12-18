@@ -345,8 +345,11 @@ $script:PartInfo = [ordered]@{
     emotes = @{ Title = 'VI Emotes'; Kind = 'Emotes'; Desc = 'A 115-emote wheel with music, walking emotes and NPCs that dance with you. Hold U, or LT + Y + hold D-pad Left.'
               Patches = @('Wheel on U, or LT + Y + hold D-pad Left on the pad', 'A quick press, Space, Backspace or A / B / X stops an emote', 'Nearby NPCs join, new ones keep joining, busier streets while they dance', 'Its pose engine or Kerosene''s body shape: switch below')
               Files = @('bin\plugins\vi-emotes-pose.asi', 'bin\scripts\vi_emotes.luau') }
+    pandamart = @{ Title = 'PandaMart'; Kind = 'Phone'; Desc = 'A shopping app on the phone: buy furniture and place it in homes you own, plus pets, vehicles, a private driver, medical cover and an arms dealer. Open the phone and pick PandaMart (or Y on its home screen).'
+              Patches = @('Older PandaMart dlls are taken out on update (two at once hide map markers)', 'Your prices in pandamart.ini stay on update; the photo catalog is replaced', 'Its saves go beside your game saves in Q6\SAVES')
+              Files = @('bin\mods\phonemod*.dll') }
 }
-$script:ModOrder = @('vise', 'kerosene', 'menyoo', 'radio', 'weather', 'achievements', 'sixm', 'emotes')
+$script:ModOrder = @('vise', 'kerosene', 'menyoo', 'radio', 'weather', 'achievements', 'sixm', 'emotes', 'pandamart')
 . (Join-Path $PSScriptRoot 'Q6.Custom.ps1')
 . (Join-Path $PSScriptRoot 'Q6.Backups.ps1')
 function Get-PartFiles([string]$k) {
@@ -354,6 +357,12 @@ function Get-PartFiles([string]$k) {
     $i = $PartInfo[$k]; $out = @()
     if ($i.Custom) { return @(Get-CustomFiles $k | Where-Object { $_ -match '(?i)\.(asi|dll|luau?)$' }) }
     foreach ($r in $i.Files) {
+        if ($r.Contains('*')) {
+            # a versioned name (phonemod-v6.6.dll): whichever files match now
+            $d = Join-Path $ign (Split-Path -Parent $r)
+            foreach ($m in @(Get-ChildItem -LiteralPath $d -Filter (Split-Path -Leaf $r) -File -Force -ErrorAction SilentlyContinue)) { $out += Join-Path (Split-Path -Parent $r) $m.Name }
+            continue
+        }
         $f = Join-Path $ign $r
         if ($i.FileTest -eq 'menyoo' -and (Test-Path -LiteralPath $f) -and -not [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($f)).Contains('MenyooDX12ProxyMarker')) { continue }
         $out += $r

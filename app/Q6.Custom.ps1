@@ -177,6 +177,7 @@ $script:RemoveSets = @{
     weather = @('bin\mods\VarIableWeather.dll', 'bin\mods\VarIableWeather.ini')
     achievements = @('bin\mods\Achievements.dll')
     sixm = @('bin\mods\sixm.dll', 'bin\mods\sixm_host.dll', 'bin\mods-off\sixm')
+    pandamart = @('bin\mods\phonemod*.dll', 'bin\mods\catalog')        # pandamart.ini (your prices) and phonemod-saves stay
     emotes = @('bin\plugins\vi-emotes*', 'bin\plugins\.disabled\vi-emotes*', 'bin\scripts\vi_emotes*', 'bin\scripts\vi-emotes*', 'bin\scripts\.disabled\vi_emotes*')
 }
 function Move-ToBackup([string]$full, [string]$bk) {
