@@ -295,10 +295,7 @@ function renderSettings() {
     ? `How <b>${esc(bl)}</b> starts. ${d.missing ? '' : 'Saved as you change them, used at the next Play.'} Your keys, saves and in-game settings are the same in both builds.`
     : `The game's own graphics settings (the F10 menu's), shared by both builds.${d.exists ? '' : ' The game hasn\'t made its settings file yet: these are the defaults.'}`;
   const tabs = $('#setTabs'), list = $('#setList'); tabs.innerHTML = ''; list.innerHTML = '';
-  const other = S.build === 'vodka' ? 'lmb' : 'vodka', otherName = S.builds[other].long;
-  const mb = $('#setMatch'); mb.hidden = setScope !== 'launch' || !!d.missing || !S.builds[other].installed;
-  mb.textContent = 'Match ' + otherName + '\'s settings'; mb.title = 'Copies every setting the two builds share (marked "shared") from ' + otherName + ' to ' + bl;
-  mb.onclick = () => safe(async () => { const r = await api('settings/match', { from: other }); toast(r.changed ? `${r.changed} setting${r.changed === 1 ? '' : 's'} matched to ${otherName}` : `Already the same as ${otherName}`); await loadSettings(); });
+  // the two builds keep their shared settings in step on every change: no match button
   if (d.missing) { list.appendChild(h(`<div class="card empty"><h3>${esc(bl)} isn't installed</h3><p>Its settings are read from the build itself, so they show once it's installed.</p></div>`)); return; }
   const pages = [...new Set(d.groups.map(g => g.page))];
   if (!setTab || !pages.includes(setTab)) setTab = pages[0];
