@@ -140,7 +140,11 @@ function Start-Q6Game {
         Sync-ViseProfiles $bin
         if ($weather) { $o = Get-LmbOptionsFile; if ((Read-Ini $o)['weather_fix'] -ne 'off') { [void](Set-IniValue $o 'weather_fix' 'off'); Log '  weather_fix off: VarIable Weather is on' } }
         # env.ini: Q6's block (saves and keys in the install folder); lines of yours outside it stay and win
-        Set-EnvBlock (Join-Path $lr 'env.ini') ([ordered]@{ LARP_DATA_DIR = $P.Data; LARP_MNK_BINDINGS = $bind })
+        $lenv = [ordered]@{ LARP_DATA_DIR = $P.Data; LARP_MNK_BINDINGS = $bind }
+        # PandaMart's businesses and empire check the game's lock function (+0x4b40) before they run; LMB's
+        # spin-lock speed-up (on by default) rewrites that function, so it stays off while PandaMart is on
+        if ((& $parts['pandamart'].Present) -and -not (Test-PartOff 'pandamart')) { $lenv.LARP_TTAS_SPINFIX = '0'; Log '  LARP_TTAS_SPINFIX=0: PandaMart is on' }
+        Set-EnvBlock (Join-Path $lr 'env.ini') $lenv
         $st = Get-BuildState 'lmb'
         $a = '-NoProfile -ExecutionPolicy Bypass -File ' + (Q (Join-Path $lr 'bin\launch.ps1')) + ' -ProgressFile ' + (Q $pf)
         if ((Get-Opt $st.settings '_console' 'x') -eq 's') { $a += ' -SeriesS' }

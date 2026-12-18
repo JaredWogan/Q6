@@ -350,7 +350,7 @@ $script:PartInfo = [ordered]@{
               Patches = @('Wheel on U, or LT + Y + hold D-pad Left on the pad', 'A quick press, Space, Backspace or A / B / X stops an emote', 'Nearby NPCs join, new ones keep joining, busier streets while they dance', 'Its pose engine or Kerosene''s body shape: switch below')
               Files = @('bin\plugins\vi-emotes-pose.asi', 'bin\scripts\vi_emotes.luau') }
     pandamart = @{ Title = 'PandaMart'; Kind = 'Phone'; Desc = 'A shopping app on the phone: buy furniture and place it in homes you own, plus pets, vehicles, a private driver, medical cover and an arms dealer. Open the phone and pick PandaMart (or Y on its home screen).'
-              Patches = @('Older PandaMart dlls are taken out on update (two at once hide map markers)', 'Your prices in pandamart.ini stay on update; the photo catalog is replaced', 'Its saves go beside your game saves in Q6\SAVES')
+              Patches = @('Older PandaMart dlls are taken out on update (two at once hide map markers)', 'Your prices in pandamart.ini stay on update; the photo catalog is replaced', 'Its saves go beside your game saves in Q6\SAVES', 'On LMB, the build''s spin-lock speed-up stays off while it''s on (it changes the code PandaMart''s businesses check)')
               Files = @('bin\mods\phonemod*.dll') }
 }
 $script:ModOrder = @('vise', 'kerosene', 'menyoo', 'radio', 'weather', 'achievements', 'sixm', 'emotes', 'pandamart')
