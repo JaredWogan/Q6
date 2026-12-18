@@ -175,7 +175,7 @@ function Find-Ignition {
 $script:Builds = [ordered]@{
     vodka = [ordered]@{ Key = 'vodka'; Name = 'vodka'; Long = 'vodka'; Repo = 'skuza-oss/vodka'; Asset = '^vodka-win64\.zip$'; Sums = '^SHA256SUMS\.txt$'
                         Blurb = 'skuza''s fork: the vodka launcher''s fixes, MFG Unlocker, DualSense, shader replacements.' }
-    lmb   = [ordered]@{ Key = 'lmb'; Name = 'LMB'; Long = 'Larp More Better'; Repo = 'larp-more-better/larp-more-better'; Asset = '^(?!.*(?i:source|symbol|pdb|debug))larp-more-better-v\d[\w.-]*\.zip$'; Sums = '^SHA256SUMS\.txt$'
+    lmb   = [ordered]@{ Key = 'lmb'; Name = 'LMB'; Long = 'Larp More Better'; Repo = 'larp-more-better/larp-more-better'; Asset = '^(?!.*(?i:source|symbol|pdb|debug|dropin))(larp-more-better-v|LarpMoreBetter-v?)\d[\w.-]*\.zip$'; Sums = '^SHA256SUMS\.txt$'
                         Blurb = 'The Frontier lineage: native shader translation, HDR, the Skodar frame generator, per-CPU builds.' }
 }
 function Get-BuildRoot([string]$b) { Join-Path $P.Builds $b }
@@ -237,6 +237,7 @@ function Use-Build([string]$b) {
 }
 function Save-CurState { $BState.parts = $state; Save-BuildState $CurBuild $BState }
 
+$script:sixmProtocol = 11      # set before the parts are defined: SixM's file name is built from it
 . (Join-Path $PSScriptRoot 'Q6.Ported.ps1')
 
 # vodka's Weather Fix under Q6 is Q6's own setting (no vodka launcher config to edit): the launch keeps

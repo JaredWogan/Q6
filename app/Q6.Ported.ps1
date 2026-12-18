@@ -95,11 +95,12 @@ function Get-Releases($repo, $assetRe, $sumsRe, $pages = 5) {
         Log "  GitHub's lookup limit is used up: reading $repo's release pages instead"
         $rels = Get-ReleasesFromPages $repo $pages
     }
+    $skipped = 0
     $list = foreach ($r in $rels) {
         if ($r.draft) { continue }
         # (when several match, the universal package first)
         $a = $r.assets | Where-Object { $_.name -match $assetRe } | Sort-Object { if ($_.name -match '(?i)universal') { 0 } else { 1 } } | Select-Object -First 1
-        if (-not $a) { continue }
+        if (-not $a) { if ($skipped++ -lt 3) { Log "  $repo $($r.tag_name): no file matching $assetRe (it has: $(@($r.assets | ForEach-Object { $_.name }) -join ', '))" }; continue }
         $s = if ($sumsRe) { $r.assets | Where-Object { $_.name -match $sumsRe } | Select-Object -First 1 } else { $null }
         $dg = if ($a.PSObject.Properties['digest'] -and [string]$a.digest -match '^sha256:([0-9a-fA-F]{64})$') { $matches[1].ToLowerInvariant() } else { $null }
         [pscustomobject]@{ Tag = $r.tag_name; Version = (Ver $r.tag_name); Url = $a.browser_download_url; Name = $a.name; Sums = [string]$(if ($s) { $s.browser_download_url }); Digest = $dg
