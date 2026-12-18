@@ -290,6 +290,10 @@ $('#undoBtn').onclick = () => confirmBox('Undo the last update?', 'Puts back the
 let setScope = 'launch', setData = null, setTab = null;
 $$('#setScope button').forEach(b => b.onclick = () => { setScope = b.dataset.scope; $$('#setScope button').forEach(x => x.classList.toggle('on', x === b)); setTab = null; loadSettings(); });
 $('#setSearch').oninput = () => renderSettings();
+let nativeAt = 0;
+$('#setNative').onclick = () => safe(async () => { await api('native/open', { build: S.build }); nativeAt = Date.now(); toast('Opening ' + S.builds[S.build].long + '\'s own launcher. Changes made there show here when you come back.', false, 6000); });
+// back from a build's own launcher (or any other window): its changes are read again
+window.addEventListener('focus', () => { const pg = $('#page-settings'); if (nativeAt && Date.now() - nativeAt < 7200000 && pg && pg.classList.contains('on')) loadSettings(); });
 async function loadSettings() {
   await safe(async () => {
     setData = setScope === 'launch' ? await api('settings') : await api('game');

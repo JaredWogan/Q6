@@ -112,6 +112,7 @@ function Q([string]$s) { '"' + $s + '"' }
 function Start-Q6Game {
     $note = $null
     $b = Get-ActiveBuild
+    try { Sync-NativeSettings } catch { Log "  native launcher sync: $($_.Exception.Message)" }
     Use-Build $b
     $game = Get-GameDir
     if (-not $game) { throw 'Pick the game folder first (Settings > Q6).' }

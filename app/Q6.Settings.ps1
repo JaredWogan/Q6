@@ -156,20 +156,98 @@ function Get-VodkaLaunch($s, [string]$bin, [bool]$weatherMod) {
     @{ Env = $e; Args = $cli; GameArgs = $after }
 }
 
+# --- the builds' own launchers ----------------------------------------------------------------------
+# vodka's launcher (bin\vodka-launcher.exe) keeps its choices in %APPDATA%\app.skuza.vodka\launcher-config.json;
+# LMB's (larp-launcher.exe) in options.ini (0.6) or lmb.toml (0.7), which Q6 reads as they are. Q6 copies its
+# vodka settings into the vodka launcher's file before opening it, and takes back what changed there after.
+$script:VodkaCfgText = @('console', 'resolution', 'gameLanguage', 'dlssPreset', 'dlssInt8', 'rt', 'dsTriggerStrength', 'dsLightbar', 'dsInput', 'prepareMode')
+$script:VodkaCfgNum = @('keptMipsMb', 'mipBias', 'subrenderWorkers', 'dstorageCacheGb', 'streamBudget', 'cardBudget')
+$script:VodkaCfgBool = @('skipIntro', 'ultimateEdition', 'viceCityPack', 'ultrawide', 'vsync', 'allowTearing', 'asyncCompute', 'weatherFix', 'dsTriggers', 'dsHaptics', 'lazyPipelines', 'hidePipelineBanner', 'useMfgUnlocker', 'disableNativeMods', 'gpuCrashDiagnostics')
+function Get-VodkaLauncherConfigFile { if ($env:APPDATA) { Join-Path $env:APPDATA 'app.skuza.vodka\launcher-config.json' } else { $null } }
+function Convert-VodkaLauncherConfig($cfg) {
+    $s = [ordered]@{}
+    if (-not $cfg -or -not $cfg.launch) { return $s }
+    $L = $cfg.launch
+    function B($v) { if ($v -eq $true -or "$v" -eq 'True') { 'on' } else { 'off' } }
+    foreach ($k in $VodkaCfgText) { if ($L.Contains($k) -and "$($L[$k])") { $s[$k] = "$($L[$k])" } }
+    foreach ($k in $VodkaCfgNum) { if ($L.Contains($k) -and $null -ne $L[$k]) { $s[$k] = "$($L[$k])" } }
+    foreach ($k in $VodkaCfgBool) { if ($L.Contains($k) -and $null -ne $L[$k]) { $s[$k] = B $L[$k] } }
+    if ($L.Contains('perfOverlay')) { $s.perfOverlay = $(if ($L.perfOverlay -eq $true) { 'medium' } else { 'off' }) }
+    if ($cfg.theme -and $cfg.theme.preset) { $s.theme = "$($cfg.theme.preset)" }
+    $s
+}
+function Export-VodkaLauncherConfig {
+    # Q6's vodka settings into the vodka launcher's file (only keys it already has, in their own types)
+    $f = Get-VodkaLauncherConfigFile; if (-not $f -or -not (Test-Path -LiteralPath $f)) { return }
+    $cfg = Read-Json $f $null; if (-not $cfg -or -not $cfg.launch) { return }
+    $L = $cfg.launch; $st = Get-BuildState 'vodka'; $n = 0
+    foreach ($k in @($L.Keys)) {
+        $q = Get-Opt $st.settings $k $null; if ($null -eq $q) { continue }
+        $new = if ($VodkaCfgBool -contains $k) { $q -eq 'on' } elseif ($VodkaCfgNum -contains $k) { if ("$q" -match '^-?\d+$') { [int64]$q } elseif ("$q" -match '^-?\d*\.\d+$') { [double]$q } else { continue } } elseif ($VodkaCfgText -contains $k) { "$q" } elseif ($k -eq 'perfOverlay') { $q -ne 'off' } else { continue }
+        if ("$($L[$k])" -cne "$new") { $L[$k] = $new; $n++ }
+    }
+    $th = Get-Opt $st.settings 'theme' $null
+    if ($th -and $cfg.theme -and $cfg.theme.Contains('preset') -and "$($cfg.theme.preset)" -ne $th) { $cfg.theme.preset = $th; $n++ }
+    if ($n) { Write-Json $f $cfg; Log "  vodka launcher: $n setting(s) copied from Q6" }
+    $st = Get-BuildState 'vodka'; $st.settings['_nativeStamp'] = "$((Get-Item -LiteralPath $f).LastWriteTimeUtc.Ticks)"; Save-BuildState 'vodka' $st
+}
+function Sync-NativeSettings {
+    # what changed in a build's own launcher since Q6 last looked: into Q6 (and the other build's shared settings)
+    $f = Get-VodkaLauncherConfigFile
+    if ($f -and (Test-Path -LiteralPath $f) -and (Test-BuildInstalled 'vodka')) {
+        $stamp = "$((Get-Item -LiteralPath $f).LastWriteTimeUtc.Ticks)"
+        $st = Get-BuildState 'vodka'; $seen = Get-Opt $st.settings '_nativeStamp' $null
+        if ($seen -ne $stamp) {
+            if ($seen) {
+                $c = Convert-VodkaLauncherConfig (Read-Json $f $null); $n = 0
+                foreach ($k in $c.Keys) { if ("$(Get-Opt $st.settings $k '')" -cne "$($c[$k])") { $st.settings[$k] = "$($c[$k])"; $n++; Save-BuildState 'vodka' $st; try { Sync-SharedSetting 'vodka' $k "$($c[$k])" } catch {}; $st = Get-BuildState 'vodka' } }
+                if ($n) { Log "  vodka launcher: $n changed setting(s) taken into Q6" }
+            }
+            $st = Get-BuildState 'vodka'; $st.settings['_nativeStamp'] = $stamp; Save-BuildState 'vodka' $st
+        }
+    }
+    if (Test-BuildInstalled 'lmb') {
+        $lf = if ((Test-LmbV7) -and (Test-Path -LiteralPath (Get-LmbTomlFile))) { Get-LmbTomlFile } else { Get-LmbOptionsFile }
+        if (Test-Path -LiteralPath $lf) {
+            $stamp = "$((Get-Item -LiteralPath $lf).LastWriteTimeUtc.Ticks)"
+            $st = Get-BuildState 'lmb'; $seen = Get-Opt $st.settings '_nativeStamp' $null
+            if ($seen -ne $stamp) {
+                if ($seen -and (Test-BuildInstalled 'vodka')) { try { $n = Sync-AllShared 'lmb'; if ($n) { Log "  LMB launcher: $n shared setting(s) copied to vodka" } } catch { Log "  LMB launcher sync: $($_.Exception.Message)" } }
+                $st = Get-BuildState 'lmb'; $st.settings['_nativeStamp'] = $stamp; Save-BuildState 'lmb' $st
+            }
+        }
+    }
+}
+function Open-NativeLauncher([string]$b) {
+    # the build's own launcher, with Q6's saves folder and keys (so a Play there uses them too)
+    Sync-NativeSettings
+    $env2 = @{ LARP_DATA_DIR = $P.Data }; $bind = Get-BindingsFile; if ($bind) { $env2.LARP_MNK_BINDINGS = $bind }
+    if ($b -eq 'vodka') {
+        $exe = Join-Path (Get-BuildBin 'vodka') 'vodka-launcher.exe'
+        if (-not (Test-Path -LiteralPath $exe)) { throw 'This vodka has no vodka-launcher.exe.' }
+        try { Export-VodkaLauncherConfig } catch { Log "  vodka launcher: $($_.Exception.Message)" }
+        $cache = Join-Path $P.Cache 'vodka'; New-Item -ItemType Directory -Force -Path $cache | Out-Null; $env2.LARP_CACHE_DIR = $cache
+        $cwd = Get-BuildBin 'vodka'
+    } else {
+        $lr = Get-BuildRoot 'lmb'; $exe = Join-Path $lr 'larp-launcher.exe'
+        if (-not (Test-Path -LiteralPath $exe)) { $exe = Join-Path $lr 'launcher.cmd' }
+        if (-not (Test-Path -LiteralPath $exe)) { throw 'This LMB has no launcher of its own.' }
+        Set-EnvBlock (Join-Path $lr 'env.ini') ([ordered]@{ LARP_DATA_DIR = $P.Data; LARP_MNK_BINDINGS = $bind })
+        $tf = Get-LmbTomlFile; if ((Test-LmbV7) -and (Test-Path -LiteralPath $tf)) { foreach ($k in $env2.Keys) { [void](Set-TomlValue $tf 'overrides' $k "$($env2[$k])" -Create) } }
+        $cwd = $lr
+    }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName = $exe; $psi.WorkingDirectory = $cwd; $psi.UseShellExecute = $false
+    foreach ($k in $env2.Keys) { $psi.EnvironmentVariables[$k] = "$($env2[$k])" }
+    [void][System.Diagnostics.Process]::Start($psi)
+    Log "  opened $($Builds[$b].Long)'s own launcher: $exe"
+}
+
 function Import-VodkaSettings {
     # first start: the vodka launcher's own choices (or what IgnitionSync passed Ignition), so nothing changes
     $s = [ordered]@{}
     $cfg = $null
     if ($env:APPDATA) { $cfg = Read-Json (Join-Path $env:APPDATA 'app.skuza.vodka\launcher-config.json') $null }
-    if ($cfg -and $cfg.launch) {
-        $L = $cfg.launch
-        function B($v) { if ($v -eq $true -or "$v" -eq 'True') { 'on' } else { 'off' } }
-        foreach ($k in 'console', 'resolution', 'gameLanguage', 'dlssPreset', 'dlssInt8', 'rt', 'dsTriggerStrength', 'dsLightbar', 'dsInput', 'prepareMode') { if ($L.Contains($k) -and "$($L[$k])") { $s[$k] = "$($L[$k])" } }
-        foreach ($k in 'keptMipsMb', 'mipBias', 'subrenderWorkers', 'dstorageCacheGb', 'streamBudget', 'cardBudget') { if ($L.Contains($k) -and $null -ne $L[$k]) { $s[$k] = "$($L[$k])" } }
-        foreach ($k in 'skipIntro', 'ultimateEdition', 'viceCityPack', 'ultrawide', 'vsync', 'allowTearing', 'asyncCompute', 'weatherFix', 'dsTriggers', 'dsHaptics', 'lazyPipelines', 'hidePipelineBanner', 'useMfgUnlocker', 'disableNativeMods', 'gpuCrashDiagnostics') { if ($L.Contains($k) -and $null -ne $L[$k]) { $s[$k] = B $L[$k] } }
-        if ($L.Contains('perfOverlay')) { $s.perfOverlay = $(if ($L.perfOverlay -eq $true) { 'medium' } else { 'off' }) }
-        if ($cfg.theme -and $cfg.theme.preset) { $s.theme = "$($cfg.theme.preset)" }
-    }
+    if ($cfg -and $cfg.launch) { $c = Convert-VodkaLauncherConfig $cfg; foreach ($k in $c.Keys) { $s[$k] = $c[$k] } }
     $sync = Join-Path (Split-Path -Parent $Root) 'IgnitionSync\overrides.ini'
     if (Test-Path -LiteralPath $sync) {
         $o = Read-Ini $sync

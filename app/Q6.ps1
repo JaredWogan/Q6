@@ -119,6 +119,7 @@ function Get-State {
 }
 function Get-SettingsPayload([string]$b) {
     try { Use-ShippedDefaults $b } catch { Log "  shipped defaults: $($_.Exception.Message)" }
+    try { Sync-NativeSettings } catch { Log "  native launcher sync: $($_.Exception.Message)" }
     if ($b -eq 'vodka') {
         $st = Get-BuildState 'vodka'
         Use-Build 'vodka'
@@ -205,6 +206,7 @@ function Invoke-Api([string]$path, $body) {
             $Cfg.gameDir = $gp; Save-Q6Config; return Get-State
         }
         '/api/settings' { return Get-SettingsPayload (Get-Opt $body 'build' $b) }
+        '/api/native/open' { Open-NativeLauncher (Get-Opt $body 'build' $b); return @{ ok = $true } }
         '/api/settings/match' { $n = Sync-AllShared $(if ($body.from -eq 'lmb') { 'lmb' } else { 'vodka' }); return @{ changed = $n } }
         '/api/settings/set' {
             $bb = Get-Opt $body 'build' $b
