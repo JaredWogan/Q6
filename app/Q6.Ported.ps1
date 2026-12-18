@@ -97,14 +97,17 @@ function Get-Releases($repo, $assetRe, $sumsRe, $pages = 5) {
     }
     $list = foreach ($r in $rels) {
         if ($r.draft) { continue }
-        $a = $r.assets | Where-Object { $_.name -match $assetRe } | Select-Object -First 1
+        # (when several match, the universal package first)
+        $a = $r.assets | Where-Object { $_.name -match $assetRe } | Sort-Object { if ($_.name -match '(?i)universal') { 0 } else { 1 } } | Select-Object -First 1
         if (-not $a) { continue }
         $s = if ($sumsRe) { $r.assets | Where-Object { $_.name -match $sumsRe } | Select-Object -First 1 } else { $null }
         $dg = if ($a.PSObject.Properties['digest'] -and [string]$a.digest -match '^sha256:([0-9a-fA-F]{64})$') { $matches[1].ToLowerInvariant() } else { $null }
         [pscustomobject]@{ Tag = $r.tag_name; Version = (Ver $r.tag_name); Url = $a.browser_download_url; Name = $a.name; Sums = [string]$(if ($s) { $s.browser_download_url }); Digest = $dg
-                           Pre = [bool]($r.PSObject.Properties['prerelease'] -and $r.prerelease) }
+                           Pre = [bool]($r.PSObject.Properties['prerelease'] -and $r.prerelease)
+                           Published = $(if (-not $r.PSObject.Properties['published_at']) { '' } elseif ($r.published_at -is [datetime]) { $r.published_at.ToUniversalTime().ToString('s') } else { [string]$r.published_at }) }
     }
-    @($list | Sort-Object -Property Version -Descending)
+    # same version (v0.7.0-experimental, v0.7.0-hotfix2): the newest published first
+    @($list | Sort-Object -Property @{ Expression = 'Version'; Descending = $true }, @{ Expression = 'Published'; Descending = $true })
 }
 function Get-Latest($repo, $assetRe, $sumsRe, $tag, $all) {
     # the newest release that has the asset (highest version wins), or the one matching $tag

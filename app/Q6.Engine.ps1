@@ -175,7 +175,7 @@ function Find-Ignition {
 $script:Builds = [ordered]@{
     vodka = [ordered]@{ Key = 'vodka'; Name = 'vodka'; Long = 'vodka'; Repo = 'skuza-oss/vodka'; Asset = '^vodka-win64\.zip$'; Sums = '^SHA256SUMS\.txt$'
                         Blurb = 'skuza''s fork: the vodka launcher''s fixes, MFG Unlocker, DualSense, shader replacements.' }
-    lmb   = [ordered]@{ Key = 'lmb'; Name = 'LMB'; Long = 'Larp More Better'; Repo = 'larp-more-better/larp-more-better'; Asset = '^larp-more-better-v[\d.]+(-VISE)?-universal\.zip$'; Sums = '^SHA256SUMS\.txt$'
+    lmb   = [ordered]@{ Key = 'lmb'; Name = 'LMB'; Long = 'Larp More Better'; Repo = 'larp-more-better/larp-more-better'; Asset = '^(?!.*(?i:source|symbol|pdb|debug))larp-more-better-v\d[\w.-]*\.zip$'; Sums = '^SHA256SUMS\.txt$'
                         Blurb = 'The Frontier lineage: native shader translation, HDR, the Skodar frame generator, per-CPU builds.' }
 }
 function Get-BuildRoot([string]$b) { Join-Path $P.Builds $b }
@@ -484,7 +484,16 @@ function Get-PartRows([string]$b) {
         # (GitHub pre-releases) newer than that and than the installed one are only shown
         $newest = $list | Where-Object { -not $_.Pre } | Select-Object -First 1
         if (-not $newest -and -not $present -and $list.Count) { $newest = $list[0] }
-        $exp = $list | Where-Object { $_.Pre -and (-not $newest -or (Ver $_.Version) -gt (Ver $newest.Version)) -and (-not $present -or (Ver $_.Version) -gt $lv) } | Select-Object -First 1
+        # the installed one by its exact tag when the list has it (v0.7.0-experimental and v0.7.0-hotfix2 are both 0.7.0)
+        $instAt = -1; if ($present -and $local) { for ($i = 0; $i -lt $list.Count; $i++) { if ($list[$i].Tag -eq $local) { $instAt = $i; break } } }
+        $exp = $null
+        for ($i = 0; $i -lt $list.Count; $i++) {
+            $e = $list[$i]
+            if (-not $e.Pre -or ($newest -and (Ver $e.Version) -lt (Ver $newest.Version))) { continue }
+            if ($newest -and (Ver $e.Version) -eq (Ver $newest.Version)) { continue }
+            if ($present -and -not ($(if ($instAt -ge 0) { $i -lt $instAt } else { (Ver $e.Version) -gt $lv }))) { continue }
+            $exp = $e; break
+        }
         $hold = Get-Opt $BState.hold $k $null
         $skip = Get-Opt $BState.skip $k $null
         $upd = $false
@@ -493,7 +502,7 @@ function Get-PartRows([string]$b) {
         $versions = @($list | ForEach-Object {
             $v = Ver $_.Version; $m = @()
             if ($newest -and $_.Tag -eq $newest.Tag) { $m += 'newest' }
-            if ($present -and $v -eq $lv) { $m += 'installed' }
+            if ($present -and $(if ($instAt -ge 0) { $_.Tag -eq $local } else { $v -eq $lv })) { $m += 'installed' }
             if ($_.Pre) { $m += 'experimental' }
             [ordered]@{ tag = $_.Tag; marks = $m } })
         # (plain variables: an empty $(...) went to the page as {} in Windows PowerShell 5.1)
