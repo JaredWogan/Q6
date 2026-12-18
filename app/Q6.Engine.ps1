@@ -199,7 +199,8 @@ function Save-BuildState([string]$b, $s) { Write-Json (Join-Path (Get-BuildRoot 
 function Sync-ViseProfiles([string]$bin) {
     # VISE (the loader of Custom Radio, VI Emotes and the other plugins) needs the game's profiles in bin\profiles:
     # without them it waits for ever and no plugin starts. LMB's package has none, and a fresh install may have
-    # no vodka to borrow them from: any profile missing is filled in from vodka's, else from Q6's own copy.
+    # no vodka to borrow them from: any profile missing is filled in from vodka's, else from VISE's own release
+    # (Q6 ships only VISE's example profile).
     if (-not (Test-Path -LiteralPath (Join-Path $bin 'vise_core.dll'))) { return }
     $prof = Join-Path $bin 'profiles'
     $added = 0
@@ -210,6 +211,21 @@ function Sync-ViseProfiles([string]$bin) {
             if (Test-Path -LiteralPath $d) { continue }
             New-Item -ItemType Directory -Force -Path $prof | Out-Null
             Copy-Item -LiteralPath $f.FullName -Destination $d -Force; $added++
+        }
+    }
+    $need = @('1.0.2.1.json', 'natives.1.0.2.1.json' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $prof $_)) })
+    if ($need.Count) {
+        $tag = 'main'; try { $v = (Get-Content -LiteralPath (Join-Path $bin 'vise-bundle.json') -Raw | ConvertFrom-Json).version; if ($v) { $tag = 'v' + ("$v" -replace '^v', '') } } catch {}
+        New-Item -ItemType Directory -Force -Path $prof | Out-Null
+        foreach ($n in $need) {
+            foreach ($t in @($tag, 'main' | Select-Object -Unique)) {
+                $tmp = Join-Path $prof "$n.q6tmp"
+                try {
+                    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/letilav0/VISE/$t/profiles/$n" -OutFile $tmp -UseBasicParsing -TimeoutSec 30
+                    $null = Get-Content -LiteralPath $tmp -Raw | ConvertFrom-Json   # a whole JSON file, not an error page
+                    Move-Item -LiteralPath $tmp -Destination (Join-Path $prof $n) -Force; $added++; break
+                } catch { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; Log "  VISE: $n from VISE $t not fetched: $($_.Exception.Message)" }
+            }
         }
     }
     if ($added) { Log "  VISE: $added game profile(s) added to $prof (plugins like Custom Radio need them)" }

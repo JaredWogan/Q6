@@ -32,12 +32,41 @@ function Get-GameProcess([string]$b) {
     $root = Get-BuildRoot $b
     @(Get-Process -Name 'vodka*', 'larp*' -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -and $_.Path -like "$root\*" } catch { $false } })
 }
+function Get-GameIconFile {
+    # the game's icon, made once from the logo pictures in your own game folder (xbs_logo_*.png; Q6 ships no
+    # copy of it) into CACHE\game.ico: 16, 24, 32, 48 and 256 pixel pictures
+    $ico = Join-Path $P.Cache 'game.ico'
+    if (Test-Path -LiteralPath $ico) { return $ico }
+    if (-not $Cfg.gameDir) { return $null }
+    $src = @('xbs_logo_480.png', 'xbs_logo_150.png', 'xbs_logo_44.png' | ForEach-Object { Join-Path $Cfg.gameDir $_ } | Where-Object { Test-Path -LiteralPath $_ }) | Select-Object -First 1
+    if (-not $src) { return $null }
+    Add-Type -AssemblyName System.Drawing
+    $img = [System.Drawing.Image]::FromFile($src)
+    try {
+        $frames = foreach ($sz in 16, 24, 32, 48, 256) {
+            $bm = New-Object System.Drawing.Bitmap $sz, $sz
+            $g = [System.Drawing.Graphics]::FromImage($bm); $g.InterpolationMode = 'HighQualityBicubic'; $g.SmoothingMode = 'HighQuality'; $g.PixelOffsetMode = 'HighQuality'
+            $g.DrawImage($img, 0, 0, $sz, $sz); $g.Dispose()
+            $ms = New-Object IO.MemoryStream; $bm.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); $bm.Dispose()
+            , @($sz, $ms.ToArray())
+        }
+    } finally { $img.Dispose() }
+    New-Item -ItemType Directory -Force -Path $P.Cache | Out-Null
+    $out = New-Object IO.MemoryStream; $w = New-Object IO.BinaryWriter $out
+    $w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]$frames.Count)
+    $at = 6 + 16 * $frames.Count
+    foreach ($f in $frames) { $d = [byte]$(if ($f[0] -ge 256) { 0 } else { $f[0] }); $w.Write($d); $w.Write($d); $w.Write([byte]0); $w.Write([byte]0); $w.Write([uint16]1); $w.Write([uint16]32); $w.Write([uint32]$f[1].Length); $w.Write([uint32]$at); $at += $f[1].Length }
+    foreach ($f in $frames) { $w.Write([byte[]]$f[1]) }
+    $w.Flush(); [IO.File]::WriteAllBytes($ico, $out.ToArray())
+    Log "  game icon made from $(Split-Path -Leaf $src)"
+    $ico
+}
 function Set-GameWindowIcon {
-    # the game's window gets the game icon (assets\game.ico, if you add one; not included) on its title bar and
-    # taskbar button, in place of the plain app icon: set on each new game window Q6 sees
+    # the game's window gets the game's own icon (Get-GameIconFile) on its title bar and taskbar button, in
+    # place of the plain app icon: set on each new game window Q6 sees
     if (-not $IsWin) { return 0 }
-    $ico = Join-Path $P.Assets 'game.ico'
-    if (-not (Test-Path -LiteralPath $ico)) { return 0 }
+    $ico = Get-GameIconFile
+    if (-not $ico) { return 0 }
     if (-not ('Q6.WinIcon' -as [type])) {
         Add-Type -Namespace Q6 -Name WinIcon -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadImage(IntPtr hinst, string name, uint type, int cx, int cy, uint load);
