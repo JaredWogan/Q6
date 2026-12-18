@@ -324,8 +324,12 @@ try {
                 if ($now) { try { [void](Set-GameWindowIcon) } catch {} }      # a window it made later (or a game started elsewhere)
                 if ($script:gameWasRunning -and -not $now) { try { $c = Sync-BuildLogs; Log "  game closed: $c log(s) copied into LOGS" } catch {} }
                 $script:gameWasRunning = $now
+                $sw = [Diagnostics.Stopwatch]::StartNew()
                 try { Update-Playtime } catch { Log "  playtime: $($_.Exception.Message)" }
+                if ($sw.ElapsedMilliseconds -gt 2000) { Log "  slow: playtime took $($sw.ElapsedMilliseconds) ms" }
+                $sw.Restart()
                 Update-Discord      # Discord Rich Presence: what Q6 is doing (if it is on and Discord runs)
+                if ($sw.ElapsedMilliseconds -gt 2000) { Log "  slow: Discord took $($sw.ElapsedMilliseconds) ms" }
             }
             # the window is gone (no heartbeat for 12 s after it first spoke, or none within 90 s of the start)
             $quiet = ((Get-Date) - $lastBeat).TotalSeconds

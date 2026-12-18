@@ -29,7 +29,6 @@ function Send-DiscordFrame([int]$op, $obj) {
     $body.CopyTo($frame, 8)
     $t = $Dc.pipe.WriteAsync($frame, 0, $frame.Length)
     if (-not $t.Wait(1000)) { throw 'Discord did not take the message in time' }
-    $Dc.pipe.Flush()
 }
 
 function Receive-Discord {
