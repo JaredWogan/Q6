@@ -1,0 +1,147 @@
+# Q6's shipped LMB 0.7 settings: put into lmb.toml once, after LMB's own first-time setup.
+# Keys here win over what that setup made; keys not here (saves, game folder, keys, add-ons you own) stay as they are.
+# Vignette stays on: with it (and its dark edges) off, LMB 0.7 draws square blocks in the sky (LMB #280).
+
+[display]
+monitor = "primary"
+resolution = "match_monitor"
+window_mode = "borderless"
+frame_pacing = "manual"
+vsync_before_auto = false
+frame_rate = 0
+vsync = true
+no_tearing = true
+hdr = false
+hdr_auto = true
+hdr_tonemap = "renodrt"
+hdr_peak_nits = 1000
+hdr_paper_white = 220
+background_fps = 60
+stretch = false
+
+[graphics]
+upscaler = "dlss-rr"
+upscaler_mode = "native"
+rr_mode = "native"
+dlss_preset = "k"
+sharpen_mode = "nis"
+frame_generator = "dlss"
+frame_generation = "4x"
+streamline = "on"
+mfg_unlocker = "off"
+xess_fg = "off"
+reflex = "boost"
+frame_warp = "off"
+frame_warp_with_fg = false
+dlss_nr = false
+dlss_nr_build = "auto"
+dlss_nr_intensity = 100
+dlss_nr_structure = 50
+dlss_nr_tone = 50
+dlss_nr_skin = 50
+rt_ultra = "max"
+rt_gi_ultra = true
+depth_of_field = false
+vignette = true
+heatwave = false
+view_distance = "1.00"
+movies = "intro"
+tree_tessellation_enabled = false
+hair_tile_shadows = true
+rr_rt_blend = "off"
+aniso_16 = true
+weather_fix = false
+ui_half = "default"
+low_memory = "auto"
+prewarm_tier = "full"
+vram_limit = "off"
+shader_replace = "auto"
+stream_budget = 0
+card_budget = 0
+aim_vignette = false
+
+[graphics.game]
+async_compute_enabled = "off"
+bvh_quality = "ultra"
+damage_models_enabled = "on"
+decal_quality = "high"
+decoration_resolution_shift = "0"
+deepsurface_quality = "high"
+directional_screen_space_shadow_quality = "2"
+directional_shadow_quality = "high"
+fur_display_quality = "high"
+global_illumination_quality = "high"
+hair_gpu_memory_budget = "high"
+hair_simulation_quality = "high"
+lighting_quality = "high"
+local_shadow_quality = "high"
+map_msaa = "on"
+mirror_quality = "high"
+motion_blur = "off"
+motion_blur_scale = "0.25"
+particle_quality = "high"
+ped_max_texture_quality = "high"
+ped_prop_max_texture_quality = "high"
+pom_quality = "high"
+reflection_quality = "high"
+rt_directional_shadows = "low"
+rt_dynamic_shadows = "on"
+rt_lod_light_shadows = "on"
+shadow_alpha_shadow_quality = "high"
+shadow_alpha_tinted_shadows = "on"
+shadow_grass_shadows = "high"
+shadow_long_shadows = "on"
+shadow_particle_shadows = "on"
+shadow_soft_shadows = "high"
+subsurface_scatter_quality = "high"
+tessellation = "high"
+texture_quality = "high"
+texture_streaming_quality = "medium"
+timecycle_quality = "medium"
+vehicle_hd_count = "2"
+vehicle_max_texture_quality = "ultra"
+volumetrics_lighting_quality = "medium"
+volumetrics_quality = "medium"
+volumetrics_raymarch_resolution_unclamped = "on"
+vrs_enabled = "off"
+water_lighting_quality = "high"
+water_quality = "high"
+water_simulation_quality = "high"
+water_surface_wave_sim_quality = "high"
+weapon_max_texture_quality = "medium"
+
+[controls]
+kbm_enabled = true
+keyboard_driving = false
+mixed_input = true
+prompts = "auto"
+preset = "default"
+sensitivity = 1.00
+invert_y = false
+native_aim = true
+menu_mouse = true
+first_person = false
+pad_first_person = "off"
+ds_haptics = true
+ds_haptics_gain = 8
+ds_triggers = true
+ds_trigger_strength = 100
+ds_trigger_rumble = true
+ds_speaker = true
+ds_speaker_gain = 0
+ds_police_radio = true
+ds_lightbar = true
+ds_touchpad_map = true
+
+[ui]
+overlay_style = "quick"
+perf_overlay = "mini"
+hud_specs = false
+pad_chord = true
+panel_corner = "top-right"
+panel_opacity = 75
+panel_scale = 100
+panel_color = "graphite"
+advisor = true
+reduce_motion = false
+check_updates = true

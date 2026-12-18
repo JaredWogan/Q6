@@ -201,7 +201,7 @@ try {
         }
         'clearcache' {
             $b = $job.build
-            $dirs = if ($b -eq 'vodka') { @((Join-Path $P.Cache 'vodka\shaders'), (Join-Path $P.Cache 'vodka\pipelines')) } else { @((Join-Path (Get-BuildRoot 'lmb') 'cache-v06'), (Join-Path $env:LOCALAPPDATA 'larp-epoch3-frontier\cache-v06')) }
+            $dirs = if ($b -eq 'vodka') { @((Join-Path $P.Cache 'vodka\shaders'), (Join-Path $P.Cache 'vodka\pipelines')) } else { @((Join-Path (Get-BuildRoot 'lmb') 'cache-v06'), (Join-Path $env:LOCALAPPDATA 'larp-epoch3-frontier\cache-v06'), (Join-Path $P.Cache 'lmb')) }
             if ($job.driver) { $dirs += @(Get-DriverCaches | ForEach-Object { $_.Path }) }
             $i = 0
             foreach ($d in $dirs) {

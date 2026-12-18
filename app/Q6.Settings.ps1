@@ -207,6 +207,7 @@ function Sync-NativeSettings {
         }
     }
     if (Test-BuildInstalled 'lmb') {
+        try { Use-LmbV7Defaults } catch { Log "  LMB 0.7 shipped settings: $($_.Exception.Message)" }
         $lf = if ((Test-LmbV7) -and (Test-Path -LiteralPath (Get-LmbTomlFile))) { Get-LmbTomlFile } else { Get-LmbOptionsFile }
         if (Test-Path -LiteralPath $lf) {
             $stamp = "$((Get-Item -LiteralPath $lf).LastWriteTimeUtc.Ticks)"
@@ -230,6 +231,7 @@ function Open-NativeLauncher([string]$b) {
         $cwd = Get-BuildBin 'vodka'
     } else {
         $lr = Get-BuildRoot 'lmb'; $exe = Join-Path $lr 'larp-launcher.exe'
+        if (Test-LmbV7) { $lc = Get-LmbCacheDir; if ($lc -like "$($P.Cache)*") { New-Item -ItemType Directory -Force -Path $lc | Out-Null; $env2.LARP_CACHE_DIR = $lc } }
         if (-not (Test-Path -LiteralPath $exe)) { $exe = Join-Path $lr 'launcher.cmd' }
         if (-not (Test-Path -LiteralPath $exe)) { throw 'This LMB has no launcher of its own.' }
         Set-EnvBlock (Join-Path $lr 'env.ini') ([ordered]@{ LARP_DATA_DIR = $P.Data; LARP_MNK_BINDINGS = $bind })
@@ -310,7 +312,7 @@ function Find-TomlKey($flat, [string]$key, [switch]$Game) {
     foreach ($sec in $order) { if ($flat.Contains("$sec.$key")) { return "$sec.$key" } }
     $null
 }
-function Set-TomlValue([string]$file, [string]$section, [string]$key, [string]$value, [switch]$Create) {
+function Set-TomlValue([string]$file, [string]$section, [string]$key, [string]$value, [switch]$Create, [string]$Raw) {
     # one key's value, written as the line already had it (string, true / false or number); $Create adds
     # a missing key (as a literal string) to its section, and the section if it isn't there
     $lines = New-Object System.Collections.Generic.List[string]
@@ -336,7 +338,7 @@ function Set-TomlValue([string]$file, [string]$section, [string]$key, [string]$v
         if ($new -eq $lines[$hit]) { return $false }
         $lines[$hit] = $new
     } elseif ($Create) {
-        $line = "$key = $(& $lit $value)"
+        $line = if ($Raw) { "$key = $Raw" } else { "$key = $(& $lit $value)" }   # $Raw: the value as TOML has it
         if ($secEnd -ge 0) { $lines.Insert($secEnd + 1, $line) }
         else {
             # a section with no lines yet: its header (found again) or a new one at the end
@@ -346,6 +348,24 @@ function Set-TomlValue([string]$file, [string]$section, [string]$key, [string]$v
     } else { return $false }
     [IO.File]::WriteAllText($file, (($lines -join "`r`n") + "`r`n"), $utf8)
     $true
+}
+function Use-LmbV7Defaults {
+    # once, after LMB 0.7's own first-time setup (meta.setup_done): Q6's shipped settings
+    # (templates\defaults\lmb07.toml) into lmb.toml, each key kept as the type the file has
+    if (-not (Test-LmbV7)) { return }
+    $tf = Get-LmbTomlFile; if (-not (Test-Path -LiteralPath $tf)) { return }
+    $st = Get-BuildState 'lmb'; if (Get-Opt $st.settings '_defaults07' $null) { return }
+    if ("$((Read-TomlFlat $tf)['meta.setup_done'])" -ne 'on') { return }
+    $src = Join-Path $P.App 'templates\defaults\lmb07.toml'; if (-not (Test-Path -LiteralPath $src)) { return }
+    $sec = ''; $n = 0
+    foreach ($l in [IO.File]::ReadAllLines($src)) {
+        if ($l -match '^\s*\[\s*([A-Za-z0-9_.\-]+)\s*\]') { $sec = $matches[1]; continue }
+        if ($sec -and $l -match '^\s*([A-Za-z0-9_\-]+)\s*=\s*(.+?)\s*$') {
+            if (Set-TomlValue $tf $sec $matches[1] (ConvertFrom-TomlValue $matches[2]) -Create -Raw $matches[2]) { $n++ }
+        }
+    }
+    $st = Get-BuildState 'lmb'; $st.settings['_defaults07'] = '1'; Save-BuildState 'lmb' $st
+    Log "  LMB 0.7: Q6's shipped settings put in lmb.toml ($n changed)"
 }
 function Remove-TomlValue([string]$file, [string]$section, [string]$key) {
     if (-not (Test-Path -LiteralPath $file)) { return }

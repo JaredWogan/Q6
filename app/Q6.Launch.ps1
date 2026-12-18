@@ -145,7 +145,13 @@ function Start-Q6Game {
         $lenv = [ordered]@{ LARP_DATA_DIR = $P.Data; LARP_MNK_BINDINGS = $bind }
         # PandaMart's businesses and empire check the game's lock function (+0x4b40) before they run; LMB's
         # spin-lock speed-up (on by default) rewrites that function, so it stays off while PandaMart is on
-        if ((& $parts['pandamart'].Present) -and -not (Test-PartOff 'pandamart')) { $lenv.LARP_TTAS_SPINFIX = '0'; Log '  LARP_TTAS_SPINFIX=0: PandaMart is on' }
+        if (Test-LmbV7) { $lc = Get-LmbCacheDir; if ($lc -like "$($P.Cache)*") { New-Item -ItemType Directory -Force -Path $lc | Out-Null; $lenv.LARP_CACHE_DIR = $lc } }
+        if ((& $parts['pandamart'].Present) -and -not (Test-PartOff 'pandamart')) {
+            $lenv.LARP_TTAS_SPINFIX = '0'; Log '  LARP_TTAS_SPINFIX=0: PandaMart is on'
+            # LMB 0.7's pause-menu settings rows hook the title's text lookup in a way VISE can't chain,
+            # so VISE turns its phone app events off and PandaMart's app won't open (F10 still has every setting)
+            if (Test-LmbV7) { $lenv.LARP_NATIVE_SETTINGS = '0'; Log '  LARP_NATIVE_SETTINGS=0: PandaMart needs VISE phone app events' }
+        }
         Set-EnvBlock (Join-Path $lr 'env.ini') $lenv
         if (Test-LmbV7) { $note = Start-LmbV7 $lr $lenv $pf $game } else {
         $st = Get-BuildState 'lmb'
@@ -158,6 +164,14 @@ function Start-Q6Game {
     }
     $Cfg.app.lastPlay = (Get-Date).ToString('s'); Save-Q6Config
     $note
+}
+function Get-LmbCacheDir {
+    # LMB 0.7's shader, pipeline and image cache: Q6\CACHE\lmb (as vodka's is Q6\CACHE\vodka). A cache LMB
+    # already made in %LOCALAPPDATA% stays in use (moving it means rebuilding it) until it has been moved over.
+    $new = Join-Path $P.Cache 'lmb'
+    $old = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'larp-epoch3-frontier\cache-v06' } else { $null }
+    if ((Test-Path -LiteralPath (Join-Path $new 'shaders')) -or -not ($old -and (Test-Path -LiteralPath (Join-Path $old 'shaders')))) { return $new }
+    $old
 }
 function Start-LmbV7([string]$lr, $lenv, [string]$pf, [string]$game) {
     # LMB 0.7 starts through its own larp-launcher.exe, which reads lmb.toml. Its first start moves
@@ -175,7 +189,7 @@ function Start-LmbV7([string]$lr, $lenv, [string]$pf, [string]$game) {
     }
     # Q6's environment as lmb.toml [overrides] (0.7 reads env.ini only once): saves, keys, and the rest
     foreach ($k in $lenv.Keys) { if ($lenv[$k]) { [void](Set-TomlValue $tf 'overrides' $k "$($lenv[$k])" -Create) } }
-    if (-not $lenv.Contains('LARP_TTAS_SPINFIX')) { Remove-TomlValue $tf 'overrides' 'LARP_TTAS_SPINFIX' }
+    foreach ($k in 'LARP_TTAS_SPINFIX', 'LARP_NATIVE_SETTINGS', 'LARP_NATIVE_SETTINGSUI', 'LARP_CACHE_DIR') { if (-not $lenv.Contains($k)) { Remove-TomlValue $tf 'overrides' $k } }
     $genv = @{ LARP_PROGRESS_FILE = $pf; LARP_PRECOMPILE_PROGRESS = $pf }
     foreach ($k in $lenv.Keys) { $genv[$k] = $lenv[$k] }
     $a = '--play'
@@ -211,7 +225,7 @@ function Get-ToolsInfo([string]$b) {
     $rt = @()
     $script = Join-Path $bin 'scripts\get-runtimes.ps1'
     if ($b -eq 'vodka') { foreach ($k in $Runtimes.Keys) { $rt += [ordered]@{ key = $k; name = $Runtimes[$k].Name; installed = (Test-Path -LiteralPath (Join-Path $bin $Runtimes[$k].Test)); basic = $Runtimes[$k].Need } } }
-    $cache = if ($b -eq 'vodka') { Join-Path $P.Cache 'vodka' } else { Join-Path (Get-BuildRoot 'lmb') 'cache-v06' }
+    $cache = if ($b -eq 'vodka') { Join-Path $P.Cache 'vodka' } elseif (Test-LmbV7) { Get-LmbCacheDir } else { Join-Path (Get-BuildRoot 'lmb') 'cache-v06' }
     $sr = Test-ShaderReplace $b
     [ordered]@{
         build = $b; runtimes = $rt; runtimesScript = (Test-Path -LiteralPath $script)

@@ -67,7 +67,7 @@
   "fg_target": "120",
   "vibrance": "0.15",
   "letterbox": "off",
-  "dark_edges": "off",
-  "vignette": "off",
+  "dark_edges": "on",
+  "vignette": "on",
   "depth_of_field": "off"
 }
