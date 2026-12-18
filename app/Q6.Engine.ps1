@@ -480,7 +480,11 @@ function Get-PartRows([string]$b) {
         $lv = Ver $local
         $list = @(); $err = $null
         if ($cache.Contains($k)) { $list = @($cache[$k].list); $err = $cache[$k].error }
-        $newest = if ($list.Count) { $list[0] } else { $null }
+        # newest = the newest stable release (what "update available" counts); experimental releases
+        # (GitHub pre-releases) newer than that and than the installed one are only shown
+        $newest = $list | Where-Object { -not $_.Pre } | Select-Object -First 1
+        if (-not $newest -and -not $present -and $list.Count) { $newest = $list[0] }
+        $exp = $list | Where-Object { $_.Pre -and (-not $newest -or (Ver $_.Version) -gt (Ver $newest.Version)) -and (-not $present -or (Ver $_.Version) -gt $lv) } | Select-Object -First 1
         $hold = Get-Opt $BState.hold $k $null
         $skip = Get-Opt $BState.skip $k $null
         $upd = $false
@@ -490,14 +494,14 @@ function Get-PartRows([string]$b) {
             $v = Ver $_.Version; $m = @()
             if ($newest -and $_.Tag -eq $newest.Tag) { $m += 'newest' }
             if ($present -and $v -eq $lv) { $m += 'installed' }
-            if ($_.Pre) { $m += 'pre-release' }
+            if ($_.Pre) { $m += 'experimental' }
             [ordered]@{ tag = $_.Tag; marks = $m } })
         $extra = [ordered]@{}
         if ($k -eq 'emotes' -and $present) { $extra.poseOn = ((Get-EmotesPoseState) -eq 'on') }
         [void]$rows.Add([ordered]@{
             key = $k; title = $info.Title; kind = $info.Kind; desc = $info.Desc; patches = @($info.Patches); core = [bool]$pt.Core; custom = [bool]$pt.Custom
             repo = $pt.Repo; installed = $present; version = $local; enabled = -not (Test-PartOff $k)
-            hold = $hold; skip = $skip; update = $upd; newest = $(if ($newest) { $newest.Tag }); versions = $versions; error = $err; extra = $extra })
+            hold = $hold; skip = $skip; update = $upd; newest = $(if ($newest) { $newest.Tag }); experimental = $(if ($exp) { $exp.Tag }); versions = $versions; error = $err; extra = $extra })
     }
     ,$rows.ToArray()
 }
