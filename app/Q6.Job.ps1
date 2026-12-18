@@ -70,9 +70,10 @@ function Backup-SavesFirst([string]$what) {
 try {
     switch ($job.type) {
         'check' {
-            $keys = @('vodka', 'lmb') + $ModOrder
+            # the build in use (its own name in the progress box), then its mods
+            $keys = @($(if ($job.build -in 'vodka', 'lmb') { $job.build } else { 'vodka'; 'lmb' })) + $ModOrder
             $n = 0
-            foreach ($k in $keys) { Set-JobPct (100 * $n / $keys.Count); [void](Update-ReleaseCache @($k)); $n++ }
+            foreach ($k in $keys) { Set-JobStep "Checking $($parts[$k].Name) ..." (100 * $n / $keys.Count); [void](Update-ReleaseCache @($k)); $n++ }
             $J.result = 'checked'
         }
         'apply' {

@@ -171,7 +171,7 @@ function Invoke-Api([string]$path, $body) {
         '/api/mod/pose' { Use-Build $b; Set-EmotesPoseEnabled ([bool]$body.on); return @{ rows = (Get-PartRows $b) } }
         '/api/mod/hold' { $st = Get-BuildState $b; if ($body.tag) { $st.hold[$body.part] = $body.tag } else { $st.hold.Remove($body.part) }; Save-BuildState $b $st; return @{ rows = (Get-PartRows $b) } }
         '/api/mod/skip' { $st = Get-BuildState $b; if ($body.tag) { $st.skip[$body.part] = $body.tag } else { $st.skip.Remove($body.part) }; Save-BuildState $b $st; return @{ rows = (Get-PartRows $b) } }
-        '/api/check' { return Start-Q6Job 'check' 'Checking for updates' $null }
+        '/api/check' { return Start-Q6Job 'check' 'Checking for updates' @{ build = $b } }
         '/api/apply' { return Start-Q6Job 'apply' 'Installing the versions you picked' @{ build = $b; changes = @($body.changes) } }
         '/api/autoupdate' { return Start-Q6Job 'autoupdate' 'Updating everything' @{ build = $b } }
         '/api/installbuild' { return Start-Q6Job 'installbuild' "Installing $($Builds[$body.build].Long)" @{ build = $body.build; tag = $body.tag; copyMods = [bool]$body.copyMods } }
@@ -340,7 +340,7 @@ try {
                     $busy = $false; $lk = Join-Path $P.Run 'job.lock'
                     if (Test-Path -LiteralPath $lk) { $pidL = Get-Content -LiteralPath $lk -TotalCount 1; $busy = [bool]($pidL -and (Get-Process -Id $pidL -ErrorAction SilentlyContinue)) }
                     if ([bool](Get-Opt $Cfg.app 'autoUpdate' $true) -and [bool](Get-Opt $Cfg.app 'setupDone' $false) -and -not $busy -and (-not $ck -or ((Get-Date) - $ck).TotalMinutes -ge 15)) {
-                        [void](Start-Q6Job 'check' 'Checking for updates' $null); Log '  update check (every 15 minutes)'
+                        [void](Start-Q6Job 'check' 'Checking for updates' @{ build = [string]$Cfg.build }); Log '  update check (every 15 minutes)'
                     }
                 } catch { Log "  update check: $($_.Exception.Message)" }
             }
