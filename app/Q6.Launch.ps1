@@ -157,10 +157,23 @@ function Repair-PandaMartBuckMe {
     if (-not $accounts) { return }
     $known = '00fc0216', '33894998', 'db44180c', '72151ac3', 'a61b8949'
     $mine = @($accounts | Where-Object { $_ -notin $known } | Select-Object -Unique)
-    if ($mine.Count -ne 1) { return }
-    $id = [Convert]::ToUInt32($mine[0], 16)
-    if (-not ('Q6.BytePatch' -as [type])) {
-        Add-Type -Namespace Q6 -Name BytePatch -MemberDefinition @'
+    $want = if ($mine.Count -eq 1) { $mine[0] } elseif (-not $mine.Count -and ($accounts -contains '00fc0216')) { '00fc0216' } else { $null }
+    if (-not $want) { return }
+    if (-not ('Q6.BytePatch2' -as [type])) {
+        Add-Type -Namespace Q6 -Name BytePatch2 -MemberDefinition @'
+public static int Find(byte[] d, byte[] what) {
+    for (int i = 0; i + what.Length <= d.Length; i++) {
+        bool hit = true;
+        for (int j = 0; j < what.Length; j++) { if (d[i + j] != what[j]) { hit = false; break; } }
+        if (hit) return i;
+    }
+    return -1;
+}
+public static bool Same(byte[] a, byte[] b) {
+    if (a.Length != b.Length) return false;
+    for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+    return true;
+}
 public static int Replace(byte[] d, byte[] from, byte[] to) {
     int n = 0;
     for (int i = 0; i + from.Length <= d.Length; i++) {
@@ -172,17 +185,45 @@ public static int Replace(byte[] d, byte[] from, byte[] to) {
 }
 '@
     }
-    $bytes = [IO.File]::ReadAllBytes($dll.FullName)
-    $from = [BitConverter]::GetBytes([uint32]0x00fc0216)
-    $to = [BitConverter]::GetBytes([uint32]$id)
-    $n = [Q6.BytePatch]::Replace($bytes, $from, $to)
-    if ($n -lt 20) { if ($n) { Log "  PandaMart BuckMe: $n place(s) of 00fc0216 only, left as it is" }; return }
-    $bk = Join-Path $P.Backups 'pandamart'; New-Item -ItemType Directory -Force -Path $bk | Out-Null
+    $bk = Join-Path $P.Backups 'pandamart'
     $orig = Join-Path $bk ($dll.Name + '.orig')
-    Copy-Item -LiteralPath $dll.FullName -Destination $orig -Force
+    $state = Join-Path $bk ($dll.Name + '.q6')
+    $from = [BitConverter]::GetBytes([uint32]0x00fc0216)
+    $bytes = [IO.File]::ReadAllBytes($dll.FullName)
+    $n = [Q6.BytePatch2]::Replace($bytes.Clone(), $from, $from)
+    if ($n -ge 20) {
+        # The DLL as it came (first run, or a new PandaMart): it becomes the original every patch starts from.
+        New-Item -ItemType Directory -Force -Path $bk | Out-Null
+        Copy-Item -LiteralPath $dll.FullName -Destination $orig -Force
+        Remove-Item -LiteralPath $state -Force -ErrorAction SilentlyContinue
+        $had = '00fc0216'
+    } else {
+        # Patched before: re-patch only from the original Q6 kept, and only if the DLL is the one Q6 wrote.
+        if (-not (Test-Path -LiteralPath $orig)) { return }
+        $cur = $bytes; $bytes = [IO.File]::ReadAllBytes($orig)
+        $st = if (Test-Path -LiteralPath $state) { (Get-Content -LiteralPath $state -Raw).Trim() -split '\s+' } else { @() }
+        if ($st.Count -ge 2 -and (Get-FileHash -LiteralPath $dll.FullName -Algorithm MD5).Hash -eq $st[1]) { $had = $st[0] }
+        else {
+            # No record (patched by Q6 0.5.1): read the id at the first place the original holds 00fc0216,
+            # and accept it only if patching the original with it gives exactly this DLL.
+            if ($cur.Length -ne $bytes.Length) { return }
+            $at = [Q6.BytePatch2]::Find($bytes, $from)
+            if ($at -lt 0) { return }
+            $had = '{0:x8}' -f [BitConverter]::ToUInt32($cur, $at)
+            $chk = $bytes.Clone(); [void][Q6.BytePatch2]::Replace($chk, $from, [BitConverter]::GetBytes([uint32][Convert]::ToUInt32($had, 16)))
+            if (-not [Q6.BytePatch2]::Same($chk, $cur)) { return }
+            Set-Content -LiteralPath $state -Value ("$had " + (Get-FileHash -LiteralPath $dll.FullName -Algorithm MD5).Hash) -Encoding ASCII
+        }
+    }
+    if ($had -eq $want) { return }
+    $to = [BitConverter]::GetBytes([uint32][Convert]::ToUInt32($want, 16))
+    $n = [Q6.BytePatch2]::Replace($bytes, $from, $to)
+    if ($n -lt 20) { if ($n) { Log "  PandaMart BuckMe: $n place(s) of 00fc0216 only, left as it is" }; return }
     $tmp = $dll.FullName + '.q6tmp'
     [IO.File]::WriteAllBytes($tmp, $bytes); Move-Item -LiteralPath $tmp -Destination $dll.FullName -Force
-    Log "  PandaMart BuckMe: your BuckMe account is $($mine[0]), put in $n place(s) of 00fc0216 in $($dll.Name) (the DLL as it came: $orig)"
+    Set-Content -LiteralPath $state -Value ("$want " + (Get-FileHash -LiteralPath $dll.FullName -Algorithm MD5).Hash) -Encoding ASCII
+    if ($want -eq '00fc0216') { Log "  PandaMart BuckMe: this save's BuckMe is the one PandaMart knows, $($dll.Name) put back as it came" }
+    else { Log "  PandaMart BuckMe: your BuckMe account is $want (was $had), put in $n place(s) in $($dll.Name) (the DLL as it came: $orig)" }
 }
 function Start-Q6Game {
     $note = $null
