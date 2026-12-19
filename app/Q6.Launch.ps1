@@ -159,25 +159,26 @@ function Repair-PandaMartBuckMe {
     $dll = @(Get-ChildItem -LiteralPath $binMods -Filter 'phonemod*.dll' -File -ErrorAction SilentlyContinue)[0]
     if (-not $dll) { return }
     $logs = @((Join-Path $P.Data 'phonemod.log'), (Join-Path $P.Logs 'game\phonemod.log')) | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } -Descending
-    $accounts = $null; $measured = $null
+    $accounts = $null; $measured = $null; $measuredAt = [datetime]::MinValue
     foreach ($l in $logs) {
-        $m = @(Select-String -LiteralPath $l -Pattern 'bank buckets are the accounts \[([^\]]*)\]' -ErrorAction SilentlyContinue)
-        if (-not $m.Count) { continue }
-        $accounts = @([regex]::Matches($m[-1].Matches[0].Groups[1].Value, '[0-9a-f]{8}') | ForEach-Object { $_.Value })
-        # The game's limit: the balance right after a deposit it cut short.
+        if (-not $accounts) {
+            $m = @(Select-String -LiteralPath $l -Pattern 'bank buckets are the accounts \[([^\]]*)\]' -ErrorAction SilentlyContinue)
+            if ($m.Count) { $accounts = @([regex]::Matches($m[-1].Matches[0].Groups[1].Value, '[0-9a-f]{8}') | ForEach-Object { $_.Value }) }
+        }
+        # The game's limit for one BuckMe stack: the balance right after a deposit it cut short. The newest log that shows one wins.
+        if ($null -ne $measured) { continue }
         $short = $false
         foreach ($s in @(Select-String -LiteralPath $l -Pattern 'daily deposit (\d+) of (\d+) to BuckMe|BuckMe balance \$([\d,]+)' -ErrorAction SilentlyContinue)) {
             $g = $s.Matches[0].Groups
             if ($g[1].Success) { $short = [int64]$g[1].Value -lt [int64]$g[2].Value }
             elseif ($short) { $measured = [int64]($g[3].Value -replace ',', ''); $short = $false }
         }
-        break
     }
-    if (-not $accounts) { return }
+    if (-not $accounts) { Log "  PandaMart BuckMe: no account list in phonemod.log yet (play once with PandaMart on), $($dll.Name) left as it is"; return }
     $known = '00fc0216', '33894998', 'db44180c', '72151ac3', 'a61b8949'
     $mine = @($accounts | Where-Object { $_ -notin $known } | Select-Object -Unique)
     $want = if ($mine.Count -eq 1) { $mine[0] } elseif (-not $mine.Count -and ($accounts -contains '00fc0216')) { '00fc0216' } else { $null }
-    if (-not $want) { return }
+    if (-not $want) { Log "  PandaMart BuckMe: can't tell which of the accounts [$($accounts -join ', ')] is your BuckMe, $($dll.Name) left as it is"; return }
     if (-not ('Q6.BytePatch2' -as [type])) {
         Add-Type -Namespace Q6 -Name BytePatch2 -MemberDefinition @'
 public static int Find(byte[] d, byte[] what) {
@@ -218,7 +219,7 @@ public static int Replace(byte[] d, byte[] from, byte[] to) {
         $had = '00fc0216'
     } else {
         # Patched before: re-patch only from the original Q6 kept, and only if the DLL is the one Q6 wrote.
-        if (-not (Test-Path -LiteralPath $orig)) { return }
+        if (-not (Test-Path -LiteralPath $orig)) { Log "  PandaMart BuckMe: $($dll.Name) was changed by something other than Q6, left as it is"; return }
         $cur = $bytes; $bytes = [IO.File]::ReadAllBytes($orig)
         $st = if (Test-Path -LiteralPath $state) { @((Get-Content -LiteralPath $state -Raw).Trim() -split '\s+') } else { @() }
         $hash = (Get-FileHash -LiteralPath $dll.FullName -Algorithm MD5).Hash
@@ -237,16 +238,25 @@ public static int Replace(byte[] d, byte[] from, byte[] to) {
     }
     # The limit: PandaMart's own for its account; else the one just measured, or the one Q6 put in for this account before.
     $limit = 400000
+    $limits = Join-Path $bk 'buckme-limit.txt'
     if ($want -ne '00fc0216') {
+        $limitOf = @{}
+        if (Test-Path -LiteralPath $limits) { foreach ($ln in Get-Content -LiteralPath $limits) { $w = $ln.Trim() -split '\s+'; if ($w.Count -eq 2 -and $w[1] -match '^\d+$') { $limitOf[$w[0]] = [int64]$w[1] } } }
         if ($measured -and $measured -ge 1000 -and $measured -lt 400000) { $limit = $measured }
+        elseif ($limitOf.ContainsKey($want)) { $limit = $limitOf[$want] }
         elseif ($had -eq $want) { $limit = $hadLimit }
+        if ($limit -ne 400000 -and $limitOf[$want] -ne $limit) {
+            $limitOf[$want] = $limit
+            Set-Content -LiteralPath $limits -Value @($limitOf.Keys | ForEach-Object { "$_ $($limitOf[$_])" }) -Encoding ASCII
+        }
     }
     if ($had -eq $want -and $hadLimit -eq $limit) { return }
-    # Where PandaMart 6.7 holds its BuckMe limit, $400,000 (shopbuckme.rs NATIVE): file offset of each 32-bit
+    # Where PandaMart 6.7 and 6.8 hold their BuckMe limit, $400,000 (shopbuckme.rs NATIVE): file offset of each 32-bit
     # value and what it is in terms of the limit n (L is its top balance, 1,000,000,000). Keyed by the MD5
     # of the DLL as it came; every value is checked before it is changed.
     $limitSites = @{
         '304E804DD57DED2889500D2331EC00B7' = '735e:n,d7114:n,f6f21:n,13e5c0:n,13ef9e:n,1829f8:n,2200b5:n,2200eb:n,33fae3:n,34747d:n,356f48:n,357cbf:n,35cedb:n,35f06c:n,35f5bd:n,37cc51:n,357d52:n-1,336abd:n+1,33f84d:n-2,361034:n-2,361489:n-2,3627a3:n-2,362a67:n-2,21ff1f:-n,3176d5:-n,3176ae:-n-1,33627e:-n-1,3176b4:L-n,336284:L-n'
+        '6283C0C99D954A0DA3F2F0CC69705A80' = '6bbe:n,159738:n,212554:n,21738e:n+1,2173bc:-n,2344b1:n,27b7b0:n,27c18e:n,27c2ce:-n-1,27c2d4:L-n,27caed:n+1,2ea64f:-n,2ea7e5:n,2ea81b:n,404fbd:n-2,405253:n,40cb7d:n,41f7a8:n,42051f:n,4205b2:n-1,42554b:n,4276dc:n,427c2d:n,4296a4:n-2,429af9:n-2,42ae13:n-2,42b0d7:n-2,445f61:n'
     }
     $origHash = (Get-FileHash -LiteralPath $orig -Algorithm MD5).Hash
     $to = [BitConverter]::GetBytes([uint32][Convert]::ToUInt32($want, 16))

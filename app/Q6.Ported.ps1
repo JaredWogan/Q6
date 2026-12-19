@@ -333,7 +333,7 @@ $parts['menyoo'] = @{
     }
 }
 $parts['radio'] = @{
-    Name = 'Custom Radio'; Repo = 'JaredWogan/GTA-6-Custom-Radio-Station-VODKA'; Asset = '^GTA6-Custom-Radio\.zip$'; Mod = $true
+    Name = 'Custom Radio'; Repo = 'kunaiss/GTA-6-Custom-Radio-Station'; Asset = '^GTA6-Custom-Radio\.zip$'; Mod = $true
     Present = { Test-Path -LiteralPath (Join-Path $plugins 'gta6-custom-radio.asi') }
     Local   = { $state['radio'] }
     Apply   = { param($rel)

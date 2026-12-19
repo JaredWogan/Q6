@@ -412,7 +412,7 @@ $script:PartInfo = [ordered]@{
               Patches = @('Opens on F1 (F7 is the build''s first person)', 'Object Spooner on Delete (F9 is the build''s performance overlay)', 'v4.1.2 and older go in as version.dll beside ReShade / OptiScaler; newer ones as dxgi.dll')
               Files = @('bin\version.dll', 'bin\dxgi.dll'); FileTest = 'menyoo' }
     radio = @{ Title = 'Custom Radio'; Kind = 'Audio'; Desc = 'Your own music, YouTube and Spotify as a radio station on the wheel.'
-              Patches = @('Our fork, with the vodka fixes', 'A first install plays through the game''s own sound, with Spotify as a source')
+              Patches = @('The original by kunaiss, from its own releases', 'A first install plays through the game''s own sound, with Spotify as a source')
               Files = @('bin\plugins\gta6-custom-radio.asi') }
     weather = @{ Title = 'VarIable Weather'; Kind = 'World'; Desc = 'Clouds, rain, thunder and storms in spells, instead of near-constant sun. Story missions keep their own weather.'
               Patches = @('The build''s own weather fix is kept off while it''s on (the two fight)')
@@ -480,7 +480,17 @@ function Set-PartEnabled([string]$k, [bool]$on) {
 }
 
 # --- releases (cached, so the pages open at once; a job refreshes them) ---------------------------
-function Get-ReleaseCache { Read-Json (Join-Path $P.Run 'releases.json') ([ordered]@{}) }
+function Get-ReleaseCache {
+    $c = Read-Json (Join-Path $P.Run 'releases.json') ([ordered]@{})
+    # a part whose source moved (Custom Radio: back to the original repo) drops what was read from the old one
+    foreach ($k in @($c.Keys)) {
+        if (-not $parts -or -not $parts.Contains($k) -or -not $parts[$k].Repo) { continue }
+        $u = "$(@($c[$k].list | Select-Object -First 1 | ForEach-Object { $_.Url }))"
+        $repoPath = ($parts[$k].Repo -split '/' | Select-Object -Last 2) -join '/'
+        if ($u -and $u -notmatch [regex]::Escape($repoPath)) { $c.Remove($k) }
+    }
+    $c
+}
 function Update-ReleaseCache([string[]]$keys) {
     $cache = Get-ReleaseCache
     foreach ($k in $keys) {
