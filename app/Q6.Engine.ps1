@@ -489,6 +489,14 @@ function Get-ReleaseCache {
         $repoPath = ($parts[$k].Repo -split '/' | Select-Object -Last 2) -join '/'
         if ($u -and $u -notmatch [regex]::Escape($repoPath)) { $c.Remove($k) }
     }
+    # versions again from the tags, newest first: a cache from before 0.5.7 read a bare v7 as 0.0.0
+    # and listed it under v4.1 (ties keep their order: the newest published first)
+    foreach ($k in @($c.Keys)) {
+        if ($k -like '_*' -or $c[$k] -isnot [System.Collections.IDictionary] -or -not $c[$k].Contains('list')) { continue }
+        $i = 0
+        $c[$k].list = @(@($c[$k].list) | Where-Object { $_ } | ForEach-Object { if ($_ -is [System.Collections.IDictionary] -and $_.Tag) { $_.Version = "$(Ver $_.Tag)" }; [pscustomobject]@{ I = $i++; E = $_ } } |
+            Sort-Object -Property @{ Expression = { Ver $_.E.Version }; Descending = $true }, @{ Expression = 'I'; Descending = $false } | ForEach-Object { $_.E })
+    }
     $c
 }
 function Update-ReleaseCache([string[]]$keys) {

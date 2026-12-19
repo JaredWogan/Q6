@@ -20,9 +20,11 @@ function Set-IniValue($f, $key, $value) {
 function Ver($s) {
     # 1.15.2, v1.15.2 and 1.15.2.0 are the same version
     if (-not $s) { return [version]'0.0.0' }
-    $m = [regex]::Match([string]$s, '\d+(\.\d+){1,3}')
+    # (a bare v7 is 7.0.0: [version] needs a dot, so the regex once missed it and v7 sorted as 0.0.0)
+    $m = [regex]::Match([string]$s, '\d+(\.\d+){0,3}')
     if (-not $m.Success) { return [version]'0.0.0' }
-    $v = [version]$m.Value
+    $t = $m.Value; if ($t -notmatch '\.') { $t += '.0' }
+    $v = [version]$t
     if ($v.Revision -gt 0) { $v } else { New-Object Version($v.Major, $v.Minor, [Math]::Max($v.Build, 0)) }
 }
 
