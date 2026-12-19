@@ -23,7 +23,7 @@
 
 ## What it does
 
-- **Builds:** install, update and switch between the community builds it supports (currently *vodka* and *Larp More Better*). Each build keeps its own mods, so switching is one click.
+- **Builds:** install, update and switch between the community builds it supports (currently *vodka*, *Larp More Better* and *Bogdy*). Each build keeps its own mods, so switching is one click.
 - **Mods:** install, update, roll back, hold or skip versions of each mod, turn mods on and off, and undo the last update. Add any other mod by pasting its GitHub link: Q6 installs its newest release and keeps it updated.
 - **Compatibility patches:** small fixes Q6 applies after every mod install, so popular mods work together (for example, key binds that clash). Each mod shows which patches it has.
 - **Settings:** every launch setting of the active build with plain names and short descriptions, plus the in-game settings. Both builds share your key bindings, saves and the settings they have in common.
@@ -31,7 +31,7 @@
 - **Backups:** every file an update replaced, every removed mod and every saves backup, with restore, pin, delete and size limits.
 - **Playtime:** a running total of your game time, shown beside Play (imports Ignition's total once).
 - **Discord status:** optional Rich Presence that shows "Playing Q6 Launcher" with a timer.
-- **Tools:** shader warm-up, graphics runtime checks, shader cache clean-up and other checks.
+- **Tools:** shader warm-up, graphics runtime downloads and checks, shader cache clean-up and other checks.
 - **Moving from Ignition:** Q6 can bring over an existing Ignition setup (builds, mods, key binds, saves and shader cache) without changing it.
 
 ## Requirements
@@ -61,7 +61,7 @@ Q6 is a small local web app:
 - `launcher/Setup` is `Q6-Setup.exe`, the installer. It carries the app inside it and installs or updates it.
 - `setup/` holds the script-based installer (`Install Q6.bat`) that does the same job without the exe.
 
-Builds and mods are downloaded **at your request** from their authors' own GitHub releases. Q6 does not host, mirror or redistribute them. It has no telemetry and no accounts: the only network requests it makes go to GitHub, to check for and download releases of Q6 and of the builds and mods you use. The optional Discord status talks only to the Discord app on your own PC, and shows only that you're using Q6.
+Builds and mods are downloaded **at your request** from their authors' own releases. Q6 does not host, mirror or redistribute them. It has no telemetry and no accounts. The only network requests it makes are to check for and download releases of Q6 and of the builds and mods you use (from GitHub, or the build's own release server), and graphics runtimes from their makers' official package feeds. Every runtime download is checked against a known hash. The optional Discord status talks only to the Discord app on your own PC, and shows only that you're using Q6.
 
 ### Project layout
 
@@ -110,6 +110,7 @@ Q6 only installs and manages other people's work. All credit for it goes to thei
 
 - **vodka** by [skuza-oss](https://github.com/skuza-oss/vodka)
 - **Larp More Better** by [larp-more-better](https://github.com/larp-more-better/larp-more-better)
+- **Bogdy** by [victory-bogdy](https://git.victorybogdy.com/victory-bogdy/victory-suspect)
 - **VISE** (mod loader) by [letilav0](https://github.com/letilav0/VISE)
 - **Kerosene** by [ACDevkit](https://github.com/ACDevkit/Kerosene)
 - **Menyoo** port by [joeplenty](https://github.com/joeplenty/menyoo-dx12)
@@ -132,7 +133,7 @@ Q6 itself is made by [JaredWogan](https://github.com/JaredWogan).
 
 **Bring your own game.** Q6 does not provide, download, unlock or crack any game or paid content, and it does not circumvent, disable or bypass any copy protection, DRM or anti-cheat system. You need your own legally obtained copy of the game, installed on your own PC. Q6 only reads that installation to find it and to start it.
 
-**Third-party software.** Builds and mods that Q6 can install are separate projects by other authors, downloaded at your request directly from their own public GitHub releases. Q6 does not host or redistribute them. Each is covered by its own license and terms, and you are responsible for following them and the game's own terms of use. Use mods at your own risk, and only offline or where they are permitted.
+**Third-party software.** Builds and mods that Q6 can install are separate projects by other authors, downloaded at your request directly from their own public releases. Q6 does not host or redistribute them. Each is covered by its own license and terms, and you are responsible for following them and the game's own terms of use. Use mods at your own risk, and only offline or where they are permitted.
 
 **No warranty.** Q6 is provided "as is", without warranty of any kind. Back up your saves; the authors are not responsible for any loss of data, damage, or account action.
 
