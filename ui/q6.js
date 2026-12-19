@@ -129,10 +129,18 @@ $('#playBtn').onclick = () => safe(async () => {
   if (!bi.installed) return installBuild(S.build);
   if (!S.gameDir) return askGameDir();
   if (S.autoUpdate && S.updates) {
-    return confirmBox('Updates are ready', `${S.updates} update${S.updates > 1 ? 's are' : ' is'} ready for ${esc(bi.long)}. Install ${S.updates > 1 ? 'them' : 'it'} first?`, 'Update, then play', async () => { await startJob('autoupdate', {}, { then: 'play' }); });
+    modal(`<h3>Updates are ready</h3><p>${S.updates} update${S.updates > 1 ? 's are' : ' is'} ready for ${esc(bi.long)}. Install ${S.updates > 1 ? 'them' : 'it'} first?</p><div class="foot"><button class="btn ghost" data-close>Cancel</button><button class="btn ghost" id="updSkip">Skip, play now</button><button class="btn primary" data-ok>Update, then play</button></div>`,
+      async () => { await startJob('autoupdate', {}, { then: 'play' }); });
+    $('#updSkip').onclick = () => { $('#modal').hidden = true; $('#modalCard').innerHTML = ''; safe(playNow); };
+    return;
   }
-  const pr = await api('play'); if (pr && pr.note) toast(pr.note, false, 15000); else toast('Starting ' + bi.long + ' ...'); setTimeout(refresh, 2500);
+  await playNow();
 });
+async function playNow() {
+  const bi = S.builds[S.build];
+  const pr = await api('play');
+  if (pr && pr.note) toast(pr.note, false, 15000); else toast('Starting ' + bi.long + ' ...'); setTimeout(refresh, 2500);
+}
 async function pickBuild(k) {
   if (k === S.build) return;
   await safe(async () => { await api('build', { build: k }); await refresh(); toast('Switched to ' + S.builds[k].long); if (!S.builds[k].installed) installBuild(k); });
