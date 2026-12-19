@@ -10,10 +10,10 @@ function Get-WeatherModOn {
     -not ((Test-Path -LiteralPath $ini) -and [regex]::IsMatch([IO.File]::ReadAllText($ini), '(?m)^[ \t]*enabled[ \t]*=[ \t]*0\b'))
 }
 function Get-BindingsFile {
-    # one key-binding file for both builds, in SAVES (made from the build's own once)
+    # one key-binding file for every build, in SAVES (made from the build's own once)
     $f = Join-Path $P.Data 'bindings.ini'
     if (-not (Test-Path -LiteralPath $f)) {
-        foreach ($c in @((Join-Path (Get-BuildRoot 'lmb') 'bindings.ini'), (Join-Path (Get-BuildBin 'vodka') 'bindings.ini'))) { if (Test-Path -LiteralPath $c) { Copy-Item -LiteralPath $c -Destination $f; break } }
+        foreach ($c in @((Join-Path (Get-BuildRoot 'lmb') 'bindings.ini'), (Join-Path (Get-BuildBin 'vodka') 'bindings.ini'), (Join-Path (Get-BuildBin 'bogdy') 'bindings.ini'))) { if (Test-Path -LiteralPath $c) { Copy-Item -LiteralPath $c -Destination $f; break } }
     }
     if (Test-Path -LiteralPath $f) { $f } else { $null }
 }
@@ -28,10 +28,11 @@ function Read-Progress {
     [ordered]@{ what = $a[0]; done = [int64]("0" + ($a[1] -replace '\D')); total = [int64]("0" + ($a[2] -replace '\D')); rate = $(if ($a.Count -gt 3) { $a[3] }); left = $(if ($a.Count -gt 4) { $a[4] }); ended = ($a.Count -gt 5 -and $a[5] -eq '1'); at = (Get-Item -LiteralPath $f).LastWriteTimeUtc.ToString('o') }
 }
 function Get-GameProcess([string]$b) {
-    # only vodka*/larp* processes are looked at (reading every process's path is slow on Windows)
+    # only vodka*/larp*/victory* processes are looked at (reading every process's path is slow on Windows)
     $root = Get-BuildRoot $b
-    @(Get-Process -Name 'vodka*', 'larp*' -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -and $_.Path -like "$root\*" } catch { $false } })
+    @(Get-Process -Name 'vodka*', 'larp*', 'victory*' -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -and $_.Path -like "$root\*" } catch { $false } })
 }
+function Test-GameRunning { foreach ($b in $Builds.Keys) { if (@(Get-GameProcess $b).Count) { return $true } }; $false }
 function Get-GameIconFile {
     # the game's icon, made once from the logo pictures in your own game folder (xbs_logo_*.png; Q6 ships no
     # copy of it) into CACHE\game.ico: 16, 24, 32, 48 and 256 pixel pictures
@@ -146,7 +147,8 @@ function Start-Q6Game {
     $game = Get-GameDir
     if (-not $game) { throw 'Pick the game folder first (Settings > Q6).' }
     if (-not (Test-BuildInstalled $b)) { throw "$($Builds[$b].Long) isn't installed yet: install it on the Play page." }
-    if ((Get-GameProcess 'vodka').Count -or (Get-GameProcess 'lmb').Count) { throw 'The game is already running.' }
+    if (Test-GameRunning) { throw 'The game is already running.' }
+    try { Move-StrayModSaves } catch { Log "  PandaMart saves: $($_.Exception.Message)" }
     try { Use-ShippedDefaults $b; Use-Build $b; Sync-RayReconstruction $b } catch { Log "  shipped defaults: $($_.Exception.Message)" }
     $pf = Get-ProgressFile; Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue
     $weather = (Get-WeatherModOn) -and -not (Test-PartOff 'weather')
@@ -165,6 +167,23 @@ function Start-Q6Game {
         $log = Join-Path $P.Logs 'play-vodka.log'
         Log "Play (vodka): $exe $line"
         $null = Start-Hidden $exe $line $log $genv $bin
+    } elseif ($b -eq 'bogdy') {
+        Sync-ViseProfiles $bin
+        $L = Get-BogdyLaunch $BState.settings $bin $weather $game
+        # PandaMart (and other larp-lineage mods) keep their saves in LARP_DATA_DIR, which Bogdy doesn't
+        # set: the same shared folder as on vodka and LMB, so they stay with the saves and profiles
+        $L.Env.LARP_DATA_DIR = $P.Data
+        New-Item -ItemType Directory -Force -Path $L.Env.BOGDY_CACHE_DIR | Out-Null
+        # its own launcher removes every BOGDY_ / VICTORY_ variable it didn't set: the server's are left out too
+        foreach ($k in @([Environment]::GetEnvironmentVariables().Keys)) { if ("$k" -match '^(BOGDY|VICTORY)_' -and -not $L.Env.Contains("$k")) { $L.Env["$k"] = '' } }
+        $need = @(Get-RuntimeNeeds 'bogdy' | Where-Object { $_ -in 'dlss', 'streamline' })
+        if ($need.Count) { $note = 'NVIDIA''s DLSS / Streamline files aren''t in Bogdy yet, so DLSS and frame generation stay off. Get them under Tools > Graphics runtimes.' }
+        $exe = Get-BuildExe 'bogdy'
+        $line = 'run ' + (Q (Join-Path $game $GameExeName)) + ' --execute ' + ($L.Args -join ' ') + ' --'
+        if ($L.GameArgs.Count) { $line += ' ' + ($L.GameArgs -join ' ') }
+        $log = Join-Path $P.Logs 'play-bogdy.log'
+        Log "Play (Bogdy): $exe $line"
+        $null = Start-Hidden $exe $line $log $L.Env $bin
     } else {
         $lr = Get-BuildRoot 'lmb'
         [IO.File]::WriteAllText((Join-Path $lr 'game-dir.txt'), $game, $utf8)
@@ -237,29 +256,18 @@ function Set-EnvBlock([string]$file, $vars) {
 }
 
 # --- Tools -----------------------------------------------------------------------------------------
-$script:Runtimes = [ordered]@{
-    D3D12 = @{ Name = 'Direct3D 12 Agility SDK'; Test = 'D3D12\D3D12Core.dll'; Need = $true }
-    DLSS = @{ Name = 'NVIDIA DLSS'; Test = 'dlss\nvngx_dlss.dll'; Need = $true }
-    Streamline = @{ Name = 'NVIDIA Streamline (frame generation, Reflex)'; Test = 'streamline'; Need = $true }
-    MFG = @{ Name = 'MFG Unlocker (3x-4x on RTX 20/30/40)'; Test = 'mfg'; Need = $true }
-    FSR = @{ Name = 'AMD FidelityFX (FSR)'; Test = 'fsr'; Need = $true }
-    XeSS = @{ Name = 'Intel XeSS'; Test = 'xess'; Need = $true }
-    SDL3 = @{ Name = 'SDL3 (controllers)'; Test = 'SDL3.dll'; Need = $true }
-    DLSSRR = @{ Name = 'DLSS Ray Reconstruction'; Test = 'dlss\nvngx_dlssd.dll'; Need = $false }
-    DLSSLATEWARP = @{ Name = 'DLSS Frame Warp'; Test = 'dlss\nvngx_latewarp.dll'; Need = $false }
-    DLSSINT8 = @{ Name = 'DLSS INT8 (RTX 20/30)'; Test = 'dlss-int8'; Need = $false }
+function Get-CacheDir([string]$b) {
+    switch ($b) { 'vodka' { Join-Path $P.Cache 'vodka' } 'bogdy' { Join-Path $P.Cache 'bogdy' } default { if (Test-LmbV7) { Get-LmbCacheDir } else { Join-Path (Get-BuildRoot 'lmb') 'cache-v06' } } }
 }
 function Get-ToolsInfo([string]$b) {
     Use-Build $b
-    $rt = @()
-    $script = Join-Path $bin 'scripts\get-runtimes.ps1'
-    if ($b -eq 'vodka') { foreach ($k in $Runtimes.Keys) { $rt += [ordered]@{ key = $k; name = $Runtimes[$k].Name; installed = (Test-Path -LiteralPath (Join-Path $bin $Runtimes[$k].Test)); basic = $Runtimes[$k].Need } } }
-    $cache = if ($b -eq 'vodka') { Join-Path $P.Cache 'vodka' } elseif (Test-LmbV7) { Get-LmbCacheDir } else { Join-Path (Get-BuildRoot 'lmb') 'cache-v06' }
+    $rt = @(); if ($b -ne 'lmb' -and (Test-BuildInstalled $b)) { $rt = @(Get-RuntimeStatus $b) }
+    $cache = Get-CacheDir $b
     $sr = Test-ShaderReplace $b
     [ordered]@{
-        build = $b; runtimes = $rt; runtimesScript = (Test-Path -LiteralPath $script)
+        build = $b; installed = (Test-BuildInstalled $b); runtimes = $rt; runtimesScript = ($b -ne 'lmb' -and (Test-BuildInstalled $b))
         cacheDir = $cache; cacheMb = $(if (Test-Path -LiteralPath $cache) { [math]::Round(((Get-ChildItem -LiteralPath $cache -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) / 1MB) } else { 0 })
-        warmup = ($b -eq 'vodka'); progress = (Read-Progress)
+        warmup = ($b -in 'vodka', 'bogdy'); progress = (Read-Progress); exe = (Split-Path -Leaf (Get-BuildExe $b))
         shaderReplace = $sr; prepareMode = (Get-Opt $BState.settings 'prepareMode' 'full')
         weatherMod = (Get-WeatherModOn)
     }
@@ -383,7 +391,7 @@ function Resolve-SaveSource([string]$path) {
     $null
 }
 function Import-Saves([string]$path, [string]$name, [string]$nickname, [string]$mode) {
-    if ((Get-GameProcess 'vodka').Count -or (Get-GameProcess 'lmb').Count) { throw 'Close the game first.' }
+    if (Test-GameRunning) { throw 'Close the game first.' }
     $path = "$path".Trim().Trim('"')
     $tmp = $null
     if ($path -match '(?i)\.zip$' -and (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -408,16 +416,53 @@ function Import-Saves([string]$path, [string]$name, [string]$nickname, [string]$
         "Imported as the profile ""$name""."
     } finally { if ($tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue } }
 }
+function Get-ModSaveDir([string]$titleDir) {
+    # PandaMart's own saves (phonemod-saves, one record per game save slot): it writes them into
+    # LARP_DATA_DIR, beside the 7952987A folder. A profile keeps them the same way (<profile>\phonemod-saves
+    # beside <profile>\7952987A); a backup, or a profile without that folder level, inside it.
+    if ((Split-Path -Leaf $titleDir) -eq $TitleId) { Join-Path (Split-Path -Parent $titleDir) 'phonemod-saves' } else { Join-Path $titleDir 'phonemod-saves' }
+}
 function Copy-SaveSet([string]$from, [string]$to) {
-    # saves and storage (both are needed: saves alone reads as an empty profile)
-    foreach ($s in 'saves', 'storage') {
+    # saves and storage (both are needed: saves alone reads as an empty profile), and larp-mod (the
+    # built-in PandaMart's records)
+    foreach ($s in 'saves', 'storage', 'larp-mod') {
         $src = Join-Path $from $s; $dst = Join-Path $to $s
+        if ($s -eq 'larp-mod' -and -not (Test-Path -LiteralPath $src)) { continue }
         if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
         if (Test-Path -LiteralPath $src) { New-Item -ItemType Directory -Force -Path $to | Out-Null; Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force }
     }
+    # PandaMart's saves go with the game saves they belong to. A set made before Q6 kept them (an
+    # older profile or backup) has none: then what is there stays, as it did before.
+    $ms = Get-ModSaveDir $from; $md = Get-ModSaveDir $to
+    if (Test-Path -LiteralPath $ms) {
+        if (Test-Path -LiteralPath $md) { Remove-Item -LiteralPath $md -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $md) | Out-Null
+        Copy-Item -LiteralPath $ms -Destination $md -Recurse -Force
+    }
+}
+function Move-StrayModSaves {
+    # PandaMart writes beside its dll when a build starts it without LARP_DATA_DIR (as Bogdy did before
+    # Q6 0.5.0): those saves are moved to the shared folder, where every build and profile finds them
+    $live = Get-ModSaveDir (Get-SaveRoot)
+    foreach ($k in $Builds.Keys) {
+        $s = Join-Path (Get-BuildBin $k) 'mods\phonemod-saves'
+        if (-not (Test-Path -LiteralPath $s)) { continue }
+        if (-not (Test-Path -LiteralPath $live)) { New-Item -ItemType Directory -Force -Path $live | Out-Null }
+        foreach ($f in Get-ChildItem -LiteralPath $s -Recurse -File -Force) {
+            $d = Join-Path $live $f.FullName.Substring($s.Length).TrimStart('\', '/')
+            # the newer copy of a record wins
+            if ((Test-Path -LiteralPath $d) -and (Get-Item -LiteralPath $d).LastWriteTimeUtc -ge $f.LastWriteTimeUtc) { continue }
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $d) | Out-Null
+            Copy-Item -LiteralPath $f.FullName -Destination $d -Force
+        }
+        # the old folder stays beside the dll under another name (PandaMart no longer reads it)
+        $bk = "$s.moved-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+        Move-Item -LiteralPath $s -Destination $bk
+        Log "  PandaMart saves from $k's mods folder moved to $live (the old folder: $bk)"
+    }
 }
 function Switch-SaveProfile([string]$name) {
-    if ((Get-GameProcess 'vodka').Count -or (Get-GameProcess 'lmb').Count) { throw 'Close the game first.' }
+    if (Test-GameRunning) { throw 'Close the game first.' }
     $active = Get-Opt $Cfg.app 'saveProfile' 'Main'
     if ($name -eq $active) { return }
     $live = Get-SaveRoot
@@ -479,8 +524,8 @@ function Test-Q6Shortcut([string]$where) {
 # Ignition's own total (launcher.ini play_seconds, all of it vodka) is added once.
 function Get-PlayCfg {
     $pt = Get-Opt $Cfg.app 'playtime' $null
-    if (-not $pt) { $pt = [ordered]@{ vodka = 0; lmb = 0; pid = 0; until = 0; ignition = 0 }; $Cfg.app.playtime = $pt }
-    foreach ($k in 'vodka', 'lmb', 'pid', 'until', 'ignition') { if (-not $pt.Contains($k)) { $pt[$k] = 0 } }
+    if (-not $pt) { $pt = [ordered]@{ vodka = 0; lmb = 0; bogdy = 0; pid = 0; until = 0; ignition = 0 }; $Cfg.app.playtime = $pt }
+    foreach ($k in @($Builds.Keys) + @('pid', 'until', 'ignition')) { if (-not $pt.Contains($k)) { $pt[$k] = 0 } }
     $pt
 }
 function Import-IgnitionPlaytime {
@@ -498,22 +543,28 @@ function Import-IgnitionPlaytime {
     Save-Q6Config
 }
 function Update-Playtime {
+    # (no `$p` here: PowerShell names ignore case, and a `$p` would hide Q6's `$P` folders from Get-GameProcess)
     $pt = Get-PlayCfg
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    foreach ($b in 'vodka', 'lmb') {
-        $p = $null; try { $p = @(Get-GameProcess $b) | Select-Object -First 1 } catch {}
-        if (-not $p) { continue }
+    foreach ($b in @($Builds.Keys)) {
+        $proc = $null; try { $proc = @(Get-GameProcess $b | Sort-Object Id)[0] } catch {}
+        if ($null -eq $proc) { continue }
+        $id = [int64]$proc.Id
         $from = $now
-        if ([int]$pt.pid -eq $p.Id -and [int64]$pt.until -gt 0) { $from = [int64]$pt.until }
-        else { try { $from = ([DateTimeOffset]$p.StartTime).ToUnixTimeSeconds() } catch {} }
-        $add = [math]::Max(0, [math]::Min($now - $from, 7 * 86400))
-        $pt[$b] = [int64]$pt[$b] + $add; $pt.pid = $p.Id; $pt.until = $now
-        if (($now - [int64](Get-Opt $Cfg.app 'playtimeSaved' 0)) -ge 60 -or $add -gt 60) { $Cfg.app.playtimeSaved = $now; Save-Q6Config }
+        # the same game (or, as with LMB 0.7, its launcher handing over to the game) carries on from the last count
+        if ([int64]$pt['until'] -gt 0 -and ([int64]$pt['pid'] -eq $id -or ($now - [int64]$pt['until']) -le 60)) { $from = [int64]$pt['until'] }
+        else {
+            try { $from = [int64]([DateTimeOffset]$proc.StartTime).ToUnixTimeSeconds() } catch {}
+            Log "  playtime: counting $b (process $id, $($proc.ProcessName), started $([math]::Round(($now - $from) / 60)) min ago)"
+        }
+        [int64]$add = $now - $from; if ($add -lt 0) { $add = 0 }; if ($add -gt 604800) { $add = 604800 }
+        $pt[$b] = [int64]$pt[$b] + $add; $pt['pid'] = $id; $pt['until'] = $now
+        if (($now - [int64](Get-Opt $Cfg.app 'playtimeSaved' 0)) -ge 60 -or $add -gt 60) { $Cfg.app['playtimeSaved'] = $now; Save-Q6Config }
         return
     }
-    if ([int]$pt.pid) { $pt.pid = 0; $pt.until = 0; Save-Q6Config }      # the game closed: the last bit is saved
+    if ([int64]$pt['pid']) { $pt['pid'] = 0; $pt['until'] = 0; Save-Q6Config; Log "  playtime: game closed, total $([math]::Round((Get-Playtime).total / 3600, 1)) h" }
 }
 function Get-Playtime {
     $pt = Get-PlayCfg
-    [ordered]@{ total = [int64]$pt.vodka + [int64]$pt.lmb; vodka = [int64]$pt.vodka; lmb = [int64]$pt.lmb; ignition = [int64]$pt.ignition }
+    [ordered]@{ total = [int64]$pt.vodka + [int64]$pt.lmb + [int64]$pt.bogdy; vodka = [int64]$pt.vodka; lmb = [int64]$pt.lmb; bogdy = [int64]$pt.bogdy; ignition = [int64]$pt.ignition }
 }

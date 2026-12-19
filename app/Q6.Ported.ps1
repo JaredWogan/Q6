@@ -88,13 +88,16 @@ function Get-Releases($repo, $assetRe, $sumsRe, $pages = 5) {
     # every release (pre-releases too, no drafts) that has the asset, highest version first
     # GitHub's API allows 60 lookups an hour per internet connection. When that's used up (403 / 429)
     # the same facts are read from the public release pages instead, which have no such limit.
-    try { $rels = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=30" -Headers $gh -TimeoutSec 20 }
+    # host/owner/name: a Gitea release list (the same fields as GitHub's: tag_name, draft, prerelease,
+    # published_at, assets[].name and .browser_download_url), read without signing in
+    if ($repo -match '^([\w-]+(?:\.[\w-]+)+)/([\w.-]+/[\w.-]+)$') { $rels = Invoke-RestMethod -Uri "https://$($matches[1])/api/v1/repos/$($matches[2])/releases?limit=30" -Headers @{ 'User-Agent' = $gh['User-Agent']; 'Accept' = 'application/json' } -TimeoutSec 20 }
+    else { try { $rels = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=30" -Headers $gh -TimeoutSec 20 }
     catch {
         $code = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
         if ($code -ne 403 -and $code -ne 429) { throw }
         Log "  GitHub's lookup limit is used up: reading $repo's release pages instead"
         $rels = Get-ReleasesFromPages $repo $pages
-    }
+    } }
     $skipped = 0
     $list = foreach ($r in $rels) {
         if ($r.draft) { continue }
@@ -147,9 +150,9 @@ function Expand-Asset($zip, $part) {
     $dir
 }
 function Need-File($root, $rel, $what) {
-    $p = Join-Path $root $rel
-    if (-not (Test-Path -LiteralPath $p)) { throw "$what is missing from the download. Windows Security may have removed it (see Windows Security > Protection history)." }
-    $p
+    $pth = Join-Path $root $rel
+    if (-not (Test-Path -LiteralPath $pth)) { throw "$what is missing from the download. Windows Security may have removed it (see Windows Security > Protection history)." }
+    $pth
 }
 
 function Find-Root($dir, $name) {

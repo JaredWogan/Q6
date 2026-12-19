@@ -66,9 +66,9 @@ function Connect-Discord {
     for ($i = 0; $i -le 9; $i++) {
         $name = "discord-ipc-$i"
         if ($IsWin -and -not (Test-Path -LiteralPath "\\.\pipe\$name")) { continue }
-        $p = New-Object System.IO.Pipes.NamedPipeClientStream('.', $name, [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)
-        try { $p.Connect(150) } catch { $p.Dispose(); continue }
-        $Dc.pipe = $p; $Dc.acc.Clear(); $Dc.read = $null; $Dc.sent = ''; $Dc.ready = $false; $Dc.id = $id
+        $pipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', $name, [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)
+        try { $pipe.Connect(150) } catch { $pipe.Dispose(); continue }
+        $Dc.pipe = $pipe; $Dc.acc.Clear(); $Dc.read = $null; $Dc.sent = ''; $Dc.ready = $false; $Dc.id = $id
         try { Send-DiscordFrame 0 ([ordered]@{ v = 1; client_id = $id }) } catch { Close-Discord; continue }
         return $true
     }
@@ -80,7 +80,7 @@ function Get-DiscordActivity {
     $repo = Get-Opt $Cfg.app 'updateRepo' 'JaredWogan/Q6'
     $act = [ordered]@{}
     $playing = $null
-    foreach ($b in 'vodka', 'lmb') {
+    foreach ($b in $Builds.Keys) {
         $ps = @(); try { $ps = @(Get-GameProcess $b) } catch {}
         if ($ps.Count) { $playing = @{ b = $b; p = $ps[0] }; break }
     }

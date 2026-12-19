@@ -26,6 +26,8 @@ function Use-ShippedDefaults([string]$b) {
         $st = Get-BuildState 'vodka'; $sd = Get-ShippedDefaults 'vodka'; $n = 0
         foreach ($k in @($sd.Keys)) { if ($null -eq (Get-Opt $st.settings $k $null)) { $st.settings[$k] = [string]$sd[$k]; $n++ } }
         if ($n) { Save-BuildState 'vodka' $st; Log "  vodka: $n shipped default setting(s) filled in" }
+    } elseif ($b -eq 'bogdy') {
+        if (Test-BuildInstalled 'bogdy') { Initialize-BogdySettings }
     } elseif ((Test-BuildInstalled 'lmb') -and -not ((Test-LmbV7) -and (Test-Path -LiteralPath (Get-LmbTomlFile)))) {   # (0.7 makes lmb.toml from options.ini once)
         $st = Get-BuildState 'lmb'
         if (-not (Get-Opt $st.settings '_defaults' $null)) {
@@ -156,6 +158,99 @@ function Get-VodkaLaunch($s, [string]$bin, [bool]$weatherMod) {
     @{ Env = $e; Args = $cli; GameArgs = $after }
 }
 
+# --- Bogdy (VIctory Suspect) ---------------------------------------------------------------------------
+# Most of Bogdy's settings are in the shared settings.ini (its F10 menu's file, read from its own
+# default-settings.ini's comments on its settings page). Q6 keeps only what its launcher would pass at
+# the start (the console, add-ons, MFG Unlocker, memory budgets) in builds\bogdy\q6-state.json.
+function SB([string]$key, [string]$label, $choices, [string]$def, [string]$hint, [string]$type = 'choice') {
+    $sd = Get-ShippedDefaults 'bogdy'; if ($sd.Contains($key)) { $def = [string]$sd[$key] }
+    [ordered]@{ key = $key; label = $label; choices = @($choices); default = $def; hint = $hint; type = $type } }
+function Get-BogdySchema {
+    @(
+        [ordered]@{ page = 'Game'; title = 'Starting the game'; items = @(
+            (SB 'console' 'Console the game sees' @((C 'Xbox Series X (best picture, 12 GB+ video memory)' 'series-x'), (C 'Xbox Series S (for 8 GB cards)' 'series-s')) 'series-x' 'A picture mode chosen in F10 (or on the Picture page) wins over this, as in Bogdy''s own launcher.')
+            (SB 'skipIntro' 'Skip the intro video' (OnOff 'Skip it' 'Play it') 'on' 'Goes straight to the menu. Later movies still play.')
+        ) }
+        [ordered]@{ page = 'Game'; title = 'Add-ons you own'; items = @(
+            (SB 'ultimateEdition' 'Ultimate Edition content' (OnOff 'I own it' 'No') 'off' 'Only unlocks what is already in your game files.')
+            (SB 'viceCityPack' 'Add-on pack' (OnOff 'I own it' 'No') 'off' 'Only unlocks what is already in your game files.')
+        ) }
+        [ordered]@{ page = 'Game'; title = 'Frame generation'; items = @(
+            (SB 'useMfgUnlocker' 'MFG Unlocker (3x-4x on RTX 20/30/40)' (OnOff) 'off' 'Unofficial: lets DLSS frame generation make more frames on cards NVIDIA limits. Only one frame generator works at a time. Install it under Tools > Graphics runtimes.')
+        ) }
+        [ordered]@{ page = 'Game'; title = 'Memory'; items = @(
+            (SB 'streamBudget' 'Streaming budget' @((C 'Game default' 'default'), (C '5000 MB' '5000'), (C '4000 MB' '4000'), (C '3000 MB' '3000'), (C '2500 MB (8 GB cards)' '2500'), (C '2000 MB' '2000'), (C '1500 MB (6 GB cards)' '1500')) 'default' 'Video memory the game streams textures and models into.')
+            (SB 'cardBudget' 'Video memory limit' @((C 'Automatic' 'default'), (C '16000 MB' '16000'), (C '12000 MB' '12000'), (C '10000 MB' '10000'), (C '8000 MB' '8000'), (C '6000 MB' '6000')) 'default' 'Holds the build under this much of your card''s memory.')
+        ) }
+        [ordered]@{ page = 'Advanced'; title = 'Troubleshooting'; items = @(
+            (SB 'disableNativeMods' 'Start without mods' (OnOff 'No mods' 'Load mods') 'off' 'Starts the game with every dll / asi mod left out, to test a problem.')
+            (SB 'gpuCrashDiagnostics' 'GPU crash details' (OnOff) 'off' 'Writes what the graphics card was doing when it crashed into the log. A little slower.')
+            (SB 'extraEnv' 'Extra settings (advanced)' @() '' 'NAME=value lines passed to the game, one per line (for example BOGDY_NV_VRAM_GUARD=1).' 'text')
+        ) }
+    )
+}
+function Get-BogdyTemplateFile {
+    # Bogdy's own commented settings: its package's default-settings.ini
+    $f = Join-Path (Get-BuildBin 'bogdy') 'default-settings.ini'
+    if (Test-Path -LiteralPath $f) { $f } else { $null }
+}
+function Initialize-BogdySettings {
+    # once, when Bogdy is first set up: Q6's shipped Bogdy settings, then the settings every build shares
+    # taken from the build in use (vodka, else LMB), so Bogdy starts the way the others do
+    $st = Get-BuildState 'bogdy'
+    if (Get-Opt $st.settings '_matched' $null) { return }
+    $sd = Get-ShippedDefaults 'bogdy'
+    foreach ($k in @($sd.Keys)) { if ($null -eq (Get-Opt $st.settings $k $null)) { $st.settings[$k] = [string]$sd[$k] } }
+    $st.settings['_matched'] = '1'; Save-BuildState 'bogdy' $st
+    $from = Get-ActiveBuild; if ($from -eq 'bogdy' -or -not (Test-BuildInstalled $from)) { $from = @(Get-OtherBuilds 'bogdy' -Installed) | Select-Object -First 1 }
+    if ($from) { try { [void](Sync-AllShared $from @('bogdy')) } catch { Log "  Bogdy settings match: $($_.Exception.Message)" } }
+}
+function Get-BogdyLaunch($s, [string]$bin, [bool]$weatherMod, [string]$game) {
+    # Bogdy's settings -> its BOGDY_ / VICTORY_ variables and switches, as its own launcher puts a start
+    # together (launcher/src-tauri/src/engine.rs plan()): Q6's saves, cache and keys, NVIDIA's files in bin\.
+    function V($k, $d) { Get-Opt $s $k $d }
+    function On($k, $d) { (V $k $d) -eq 'on' }
+    $e = [ordered]@{}
+    $e.BOGDY_DATA_DIR = $P.Data
+    $e.BOGDY_CACHE_DIR = Join-Path $P.Cache 'bogdy'
+    if ($game) { $e.BOGDY_GAME_DIR = $game.TrimEnd('\') }
+    $e.BOGDY_FSR_PATH = Join-Path $bin 'fsr'
+    $e.BOGDY_STREAMLINE_DIR = Join-Path $bin 'streamline'
+    $e.BOGDY_DLSS_PATH = Join-Path $bin 'dlss'
+    $xp = Join-Path $bin 'xess'; if (Test-Path -LiteralPath (Join-Path $xp 'libxess.dll')) { $e.BOGDY_XESS_PATH = $xp }
+    $bind = Get-BindingsFile; if ($bind) { $e.BOGDY_MNK_BINDINGS = $bind }
+    $e.BOGDY_PRELOAD_THREADS = 'max'
+    $owned = @(); if (On 'ultimateEdition' 'off') { $owned += '9PN4LLBR8RCH' }; if (On 'viceCityPack' 'off') { $owned += '9PLVSSH8849X' }
+    if ($owned.Count) { $e.BOGDY_OWNED = $owned -join ',' }
+    if (On 'useMfgUnlocker' 'off') { $m = Join-Path $bin 'mfg\MFGUnlocker.dll'; if (Test-Path -LiteralPath $m) { $e.BOGDY_MFG_UNLOCKER = $m } }
+    $e.VICTORY_SKIP_INTRO = $(if (On 'skipIntro' 'on') { '1' } else { '0' })
+    if ($weatherMod) { $e.BOGDY_WEATHER_FIX = '0' }      # VarIable Weather: the build's own fix stays off (the variable wins over settings.ini)
+    if (On 'disableNativeMods' 'off') { $e.BOGDY_NO_MODS = '1' }
+    if (On 'gpuCrashDiagnostics' 'off') { $e.BOGDY_D3D12_DRED = '1' }
+    foreach ($l in ((V 'extraEnv' '') -split "`r?`n")) { if ($l -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$') { $e[$matches[1]] = $matches[2] } }
+    # the console: a picture mode chosen in F10 (settings.ini picture_mode) wins, as in Bogdy's launcher
+    $console = V 'console' 'series-x'
+    $gv = Get-GameValues
+    $pm = "$($gv['picture_mode'])" -replace '^series-s-fsr$', 'series-s-upscaled' -replace '^1080p-fsr$', '1080p-upscaled'
+    $modeSize = $null; $mode = $false
+    if ($pm -in 'series-s-upscaled', 'series-s') { $console = 'series-s'; $mode = $true }
+    elseif ($pm -in '1080p-to-1440p', '1080p-upscaled', 'native-1440p') { $console = 'series-x'; $modeSize = '2560x1440'; $mode = $true }
+    elseif ($pm -eq 'series-x') { $console = 'series-x'; $mode = $true }
+    # the output size, as its launcher works it out (engine.rs output_size): one picked in F10 for this
+    # picture mode, else the picture mode's, else the file's
+    $saved = "$($gv['resolution'])"; if ($saved -notmatch '^\d{3,4}x\d{3,4}$') { $saved = $null }
+    $note = "$($gv['resolution_picked'])" -replace '^series-s-fsr$', 'series-s-upscaled' -replace '^1080p-fsr$', '1080p-upscaled'
+    $picked = $saved -and $note -and ($note -eq $(if ($mode) { $pm } else { 'f10' }))
+    $size = if ($picked) { $saved } elseif ($mode) { $modeSize } else { $saved }
+    if ($size) { $e.BOGDY_RESOLUTION = $size; $e.VICTORY_RESOLUTION_SOURCE = $(if ($picked) { 'picked' } else { 'default' }) }
+    $e.VICTORY_ULTRAWIDE = $(if ("$($gv['ultrawide'])" -in 'on', 'off') { "$($gv['ultrawide'])" } else { 'auto' })
+    $cli = @('--console', $console)
+    if ((V 'streamBudget' 'default') -match '^\d+$') { $cli += @('--stream-budget', (V 'streamBudget' '')) }
+    if ((V 'cardBudget' 'default') -match '^\d+$') { $cli += @('--card-budget', (V 'cardBudget' '')) }
+    $after = @(); if (On 'skipIntro' 'on') { $after += '-skipToIIS' }
+    @{ Env = $e; Args = $cli; GameArgs = $after }
+}
+
 # --- the builds' own launchers ----------------------------------------------------------------------
 # vodka's launcher (bin\vodka-launcher.exe) keeps its choices in %APPDATA%\app.skuza.vodka\launcher-config.json;
 # LMB's (larp-launcher.exe) in options.ini (0.6) or lmb.toml (0.7), which Q6 reads as they are. Q6 copies its
@@ -221,6 +316,7 @@ function Sync-NativeSettings {
 }
 function Open-NativeLauncher([string]$b) {
     # the build's own launcher, with Q6's saves folder and keys (so a Play there uses them too)
+    if ($b -eq 'bogdy') { throw 'Bogdy''s own launcher isn''t part of its release: Q6 plays it directly, with the same settings here and its F10 menu in game.' }
     Sync-NativeSettings
     $env2 = @{ LARP_DATA_DIR = $P.Data }; $bind = Get-BindingsFile; if ($bind) { $env2.LARP_MNK_BINDINGS = $bind }
     if ($b -eq 'vodka') {
@@ -494,7 +590,7 @@ function Read-SettingsComments([string]$file) {
             $list = if ($m.Success) { $m.Groups[1].Value } else { $rest.TrimEnd('.') }
             $tail = if ($m.Success) { $m.Groups[2].Value } else { '' }
             $vals = @($list -split ',\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-            $em = [regex]::Match($tail, '(LARP_\w+) wins over it'); $envv = if ($em.Success) { $em.Groups[1].Value } else { $null }
+            $em = [regex]::Match($tail, '((?:LARP|BOGDY|VICTORY)_\w+) wins over it'); $envv = if ($em.Success) { $em.Groups[1].Value } else { $null }
             $effect = if ($tail -match 'at once|immediately') { 'live' } elseif ($tail -match 'next start|restart') { 'restart' } else { '' }
             if ($pending) { $pending.values = $vals; $pending.effect = $effect; $pending.env = $envv }
             continue
@@ -502,7 +598,7 @@ function Read-SettingsComments([string]$file) {
         if ($l -match '^;\s*(.+)$') {
             $t = $matches[1]
             $m = [regex]::Match($t, '^([^.]{2,60}?)\.\s+(.*)$')
-            if ($m.Success -and -not ($t -match '^(The compatibility|`default`|each change|default this|\(each option)')) {
+            if ($m.Success -and -not ($t -match '^(The compatibility|`default`|each change|default this|\(each option)|Settings whose effect')) {
                 $pending = [ordered]@{ key = $null; title = $m.Groups[1].Value.Trim(); desc = $m.Groups[2].Value.Trim(); values = @(); effect = ''; env = $null; value = 'default' }
                 [void]$sec.items.Add($pending)
             }
@@ -526,9 +622,13 @@ function Get-GameSettings([string]$b) {
     $file = Get-GameSettingsFile
     $live = if (Test-Path -LiteralPath $file) { Read-SettingsComments $file } else { $null }
     $src = if ($live -and $b -eq 'vodka') { $live } else { $tpl }
+    # Bogdy: its own options, from its package's commented default-settings.ini (the shared file may hold
+    # another build's comments), with the shared file's values
+    $bt = if ($b -eq 'bogdy') { Get-BogdyTemplateFile } else { $null }
+    if ($bt) { $src = Read-SettingsComments $bt }
     $liveVals = @{}
     if ($live) { foreach ($s in $live) { foreach ($i in $s.items) { if ($i.key) { $liveVals[$i.key] = $i.value } } } }
-    $names = @{ picture = 'Picture'; untested = 'Untested (may change nothing)'; layer = 'Compatibility layer' }
+    $names = @{ picture = 'Picture'; untested = 'Untested (may change nothing)'; layer = 'Compatibility layer'; textures = 'Textures'; ray_tracing = 'Ray tracing'; controller = 'Controller'; monitor = 'Overlay (F9)' }
     $res = @(foreach ($s in $src) {
         $items = @(foreach ($i in $s.items) {
             $k = $i.key; if (-not $k) { $t = $byTitle["$($s.name)|$($i.title)"]; if ($t) { $k = $t.key } }
@@ -567,13 +667,14 @@ function Sync-RayReconstruction([string]$b) {
     $up = "$($v['upscaler'])"; $rr = "$($v['ray_reconstruction'])"
     if ($up -eq 'dlss-rr' -and $rr -ne 'on') { Set-GameSetting 'ray_reconstruction' 'on'; $rr = 'on' }
     if ($b -eq 'lmb' -and $rr -eq 'on' -and $up -eq 'dlss') { Set-GameSetting 'upscaler' 'dlss-rr'; Log '  Ray Reconstruction: upscaler = dlss-rr for LMB' }
-    if ($b -eq 'vodka' -and $up -eq 'dlss-rr') { Set-GameSetting 'upscaler' 'dlss'; Log '  Ray Reconstruction: upscaler = dlss with ray_reconstruction = on for vodka' }
+    if ($b -in 'vodka', 'bogdy' -and $up -eq 'dlss-rr') { Set-GameSetting 'upscaler' 'dlss'; Log "  Ray Reconstruction: upscaler = dlss with ray_reconstruction = on for $b" }
 }
-function Set-GameSetting([string]$key, [string]$value) {
+function Set-GameSetting([string]$key, [string]$value, [string]$b) {
     $file = Get-GameSettingsFile
     if (-not (Test-Path -LiteralPath $file)) {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
         $tplF = Join-Path (Get-BuildBin 'lmb') 'settings-template.ini'; if (-not (Test-Path -LiteralPath $tplF)) { $tplF = Join-Path $P.App 'templates\settings-template.ini' }
+        if ($b -eq 'bogdy' -and (Get-BogdyTemplateFile)) { $tplF = Get-BogdyTemplateFile }
         Copy-Item -LiteralPath $tplF -Destination $file
     }
     $t = [IO.File]::ReadAllText($file)
@@ -585,82 +686,135 @@ function Set-GameSetting([string]$key, [string]$value) {
         $tplF = Join-Path $P.App 'templates\settings-template.ini'
         $title = $null; foreach ($s in (Read-SettingsComments $tplF)) { foreach ($i in $s.items) { if ($i.key -eq $key) { $title = $i.title } } }
         $at = -1
+        # a Bogdy option (not in the shared template): with its comment lines from Bogdy's own file, at the end
+        $bt = Get-BogdyTemplateFile
+        if (-not $title -and $bt) {
+            $bm = [regex]::Match([IO.File]::ReadAllText($bt), '(?m)((?:^;[^\r\n]*\r?\n)+)^\s*' + [regex]::Escape($key) + '\s*=')
+            if ($bm.Success) { $t = $t.TrimEnd("`r", "`n") + $nl + $nl + ($bm.Groups[1].Value -replace '\r?\n', $nl) + "$key = $value$nl"; $at = -2 }
+        }
         if ($title) { $m = [regex]::Match($t, '(?m)^;\s*' + [regex]::Escape($title) + '\.[^\r\n]*\r?\n;\s*Values:[^\r\n]*\r?\n'); if ($m.Success) { $at = $m.Index + $m.Length } }
-        if ($at -ge 0) { $t = $t.Substring(0, $at) + "$key = $value$nl" + $t.Substring($at) } else { $t = $t.TrimEnd("`r", "`n") + $nl + "$key = $value$nl" }
+        if ($at -ge 0) { $t = $t.Substring(0, $at) + "$key = $value$nl" + $t.Substring($at) } elseif ($at -eq -1) { $t = $t.TrimEnd("`r", "`n") + $nl + "$key = $value$nl" }
     }
     [IO.File]::WriteAllText($file, $t, $utf8)
     # LMB 0.7 keeps the game's settings in its lmb.toml too: the same change there
     try { [void](Set-LmbTomlKey $key $value -Game) } catch { Log "  lmb.toml: $($_.Exception.Message)" }
 }
 
-# --- settings both builds share ---------------------------------------------------------------------
-# The mouse and keyboard keys are one file for both (bindings.ini in the install folder, passed to
-# each build at Play), saves and the in-game settings are one folder. These launch settings mean the
-# same in both: changing one in either build changes it in the other.
-# The settings vodka and LMB share: changing one changes the other. v / l: the key in vodka's settings and
-# in LMB's options.ini; vl: vodka's value -> LMB's; rv: LMB's value -> vodka's (where it isn't just vl reversed)
+# --- settings the builds share ---------------------------------------------------------------------
+# The mouse and keyboard keys are one file for every build (bindings.ini in SAVES, passed to each at
+# Play), saves and the in-game settings (settings.ini, the F10 menu's) are one folder. These launch
+# settings mean the same in each: changing one in any build changes it in the others.
+# Each entry is in vodka's values. v / l / b: the key in vodka's settings, in LMB's options.ini and in
+# Bogdy's (game:x is the shared settings.ini's x; b2 a second Bogdy key that takes the same value);
+# vl / vb: vodka's value -> LMB's / Bogdy's (no vb: the same values); rv / bv: back to vodka's, where it
+# isn't just vl / vb reversed. An entry with no b isn't Bogdy's.
 $script:SharedSettings = @(
-    @{ v = 'console'; l = '_console'; vl = @{ 'series-x' = 'x'; 'series-s' = 's' } }
-    @{ v = 'skipIntro'; l = 'movies'; vl = @{ on = 'intro'; off = 'off' }; rv = @{ intro = 'on'; once = 'on'; all = 'on'; off = 'off' } }
-    @{ v = 'vsync'; l = 'vsync'; vl = @{ on = 'on'; off = 'off' }; rv = @{ on = 'on'; off = 'off'; default = 'off' } }
+    @{ v = 'console'; l = '_console'; vl = @{ 'series-x' = 'x'; 'series-s' = 's' }; b = 'console' }
+    @{ v = 'skipIntro'; l = 'movies'; vl = @{ on = 'intro'; off = 'off' }; rv = @{ intro = 'on'; once = 'on'; all = 'on'; off = 'off' }; b = 'skipIntro' }
+    @{ v = 'vsync'; l = 'vsync'; vl = @{ on = 'on'; off = 'off' }; rv = @{ on = 'on'; off = 'off'; default = 'off' }; b = 'game:vsync'; vb = @{ on = 'on'; off = 'off' }; bv = @{ on = 'on'; off = 'off'; default = 'off' } }
     @{ v = 'allowTearing'; l = 'no_tearing'; vl = @{ on = 'default'; off = 'on' }; rv = @{ default = 'on'; off = 'on'; on = 'off' } }
-    @{ v = 'dlssPreset'; l = 'dlss_preset'; vl = @{ default = 'default'; J = 'j'; K = 'k'; L = 'l'; M = 'm' } }
-    @{ v = 'weatherFix'; l = 'weather_fix'; vl = @{ on = 'on'; off = 'off' } }
-    @{ v = 'useMfgUnlocker'; l = 'mfg_unlocker'; vl = @{ on = 'auto'; off = 'off' }; rv = @{ auto = 'on'; on = 'on'; off = 'off' } }
-    @{ v = 'streamBudget'; l = 'stream_budget'; vl = @{ default = 'default'; '5000' = '5000'; '4000' = '4000' } }
-    @{ v = 'cardBudget'; l = 'card_budget'; vl = @{ default = 'default'; '16000' = '16384'; '12000' = '12288'; '10000' = '10240'; '8000' = '8192' } }
-    @{ v = 'gpuCrashDiagnostics'; l = 'gpu_debug'; vl = @{ on = 'on'; off = 'off' } }
-    @{ v = 'dsTriggers'; l = 'ds_triggers'; vl = @{ on = 'auto'; off = 'off' } }
-    @{ v = 'dsHaptics'; l = 'ds_haptics'; vl = @{ on = 'auto'; off = 'off' } }
-    @{ v = 'dsTriggerStrength'; l = 'ds_trigger_strength'; vl = @{ weak = 'weak'; medium = 'medium'; strong = 'strong' } }
-    @{ v = 'dsLightbar'; l = 'ds_lightbar'; vl = @{ dynamic = 'game'; off = 'off'; red = 'red'; amber = 'amber'; magenta = 'magenta'; white = 'white' } }
-    @{ v = 'resolution'; l = 'game:resolution'; vl = @{ default = 'default'; '3840x2160' = '3840x2160'; '3440x1440' = '3440x1440'; '2560x1440' = '2560x1440'; '1920x1080' = '1920x1080'; '1664x936' = '1664x936'; '1280x720' = '1280x720' } }
-    @{ v = 'frameRate'; l = 'game:frame_rate'; vl = @{ game = 'default'; '30' = '30'; '40' = '40'; '60' = '60'; '120' = '120'; unlimited = 'unlimited' } }
-    @{ v = 'ultimateEdition'; l = '_own:9PN4LLBR8RCH'; vl = @{ on = 'on'; off = 'off' } }
-    @{ v = 'viceCityPack'; l = '_own:9PLVSSH8849X'; vl = @{ on = 'on'; off = 'off' } }
+    @{ v = 'dlssPreset'; l = 'dlss_preset'; vl = @{ default = 'default'; J = 'j'; K = 'k'; L = 'l'; M = 'm' }; b = 'game:dlss_preset'; vb = @{ default = 'default'; J = 'J'; K = 'K'; L = 'L'; M = 'M' } }
+    @{ v = 'weatherFix'; l = 'weather_fix'; vl = @{ on = 'on'; off = 'off' }; b = 'game:weather_fix'; vb = @{ on = 'on'; off = 'off' } }
+    @{ v = 'useMfgUnlocker'; l = 'mfg_unlocker'; vl = @{ on = 'auto'; off = 'off' }; rv = @{ auto = 'on'; on = 'on'; off = 'off' }; b = 'useMfgUnlocker' }
+    @{ v = 'streamBudget'; l = 'stream_budget'; vl = @{ default = 'default'; '5000' = '5000'; '4000' = '4000' }; b = 'streamBudget' }
+    @{ v = 'cardBudget'; l = 'card_budget'; vl = @{ default = 'default'; '16000' = '16384'; '12000' = '12288'; '10000' = '10240'; '8000' = '8192' }; b = 'cardBudget' }
+    @{ v = 'gpuCrashDiagnostics'; l = 'gpu_debug'; vl = @{ on = 'on'; off = 'off' }; b = 'gpuCrashDiagnostics' }
+    @{ v = 'dsTriggers'; l = 'ds_triggers'; vl = @{ on = 'auto'; off = 'off' }; b = 'game:ds_triggers'; vb = @{ on = 'on'; off = 'off' }; bv = @{ on = 'on'; auto = 'on'; default = 'on'; off = 'off' } }
+    @{ v = 'dsHaptics'; l = 'ds_haptics'; vl = @{ on = 'auto'; off = 'off' }; b = 'game:ds_haptics'; vb = @{ on = 'on'; off = 'off' }; bv = @{ on = 'on'; auto = 'on'; default = 'on'; off = 'off' } }
+    @{ v = 'dsTriggerStrength'; l = 'ds_trigger_strength'; vl = @{ weak = 'weak'; medium = 'medium'; strong = 'strong' }; b = 'game:ds_strength_left'; b2 = 'game:ds_strength_right'; vb = @{ weak = 'weak'; medium = 'medium'; strong = 'strong' } }
+    @{ v = 'dsLightbar'; l = 'ds_lightbar'; vl = @{ dynamic = 'game'; off = 'off'; red = 'red'; amber = 'amber'; magenta = 'magenta'; white = 'white' }; b = 'game:ds_lightbar'; vb = @{ dynamic = 'default'; off = 'off'; red = 'red'; amber = 'amber'; magenta = 'magenta'; white = 'white' } }
+    @{ v = 'resolution'; l = 'game:resolution'; vl = @{ default = 'default'; '3840x2160' = '3840x2160'; '3440x1440' = '3440x1440'; '2560x1440' = '2560x1440'; '1920x1080' = '1920x1080'; '1664x936' = '1664x936'; '1280x720' = '1280x720' }; b = 'game:resolution'; vb = @{ default = 'default'; '3840x2160' = '3840x2160'; '3440x1440' = '3440x1440'; '2560x1440' = '2560x1440'; '1920x1080' = '1920x1080'; '1664x936' = '1664x936'; '1280x720' = '1280x720' } }
+    @{ v = 'frameRate'; l = 'game:frame_rate'; vl = @{ game = 'default'; '30' = '30'; '40' = '40'; '60' = '60'; '120' = '120'; unlimited = 'unlimited' }; b = 'game:frame_rate'; vb = @{ game = 'default'; '30' = '30'; '40' = '40'; '60' = '60'; '120' = '120'; unlimited = 'unlimited' } }
+    @{ v = 'ultimateEdition'; l = '_own:9PN4LLBR8RCH'; vl = @{ on = 'on'; off = 'off' }; b = 'ultimateEdition' }
+    @{ v = 'viceCityPack'; l = '_own:9PLVSSH8849X'; vl = @{ on = 'on'; off = 'off' }; b = 'viceCityPack' }
 )
-function Get-SharedKeys([string]$b) { @($SharedSettings | ForEach-Object { if ($b -eq 'vodka') { $_.v } else { $_.l } }) }
-function Get-SharedMatch($s, [string]$from, [string]$value) {
-    # the other build's value for this one, or $null where it has none to match
-    if ($from -eq 'vodka') { if ($s.vl.ContainsKey($value)) { return $s.vl[$value] }; return $null }
-    if ($s.rv) { if ($s.rv.ContainsKey($value)) { return $s.rv[$value] }; return $null }
-    foreach ($k in $s.vl.Keys) { if ($s.vl[$k] -ceq $value) { return $k } }
+function Get-SharedKey($s, [string]$b) { switch ($b) { 'vodka' { $s.v } 'lmb' { $s.l } 'bogdy' { $s.b } default { $null } } }
+function Get-SharedKeys([string]$b) { @($SharedSettings | ForEach-Object { Get-SharedKey $_ $b } | Where-Object { $_ }) }
+function ConvertTo-SharedCanon($s, [string]$from, [string]$value) {
+    # a build's value in vodka's terms, or $null where it has none
+    if ($from -eq 'vodka') { return $value }
+    $to = if ($from -eq 'lmb') { $s.vl } else { $s.vb }; $back = if ($from -eq 'lmb') { $s.rv } else { $s.bv }
+    if ($back) { if ($back.ContainsKey($value)) { return $back[$value] }; return $null }
+    if (-not $to) { return $value }
+    foreach ($k in $to.Keys) { if ($to[$k] -ceq $value) { return $k } }
     $null
 }
+function ConvertFrom-SharedCanon($s, [string]$to, [string]$value) {
+    if ($null -eq $value) { return $null }
+    if ($to -eq 'vodka') { return $value }
+    $m = if ($to -eq 'lmb') { $s.vl } else { $s.vb }
+    if (-not $m) { return $value }
+    if ($m.ContainsKey($value)) { return $m[$value] }
+    $null
+}
+function Get-SharedMatch($s, [string]$from, [string]$value, [string]$to) {
+    # the value in build $to for build $from's $value, or $null where it has none to match
+    if (-not $to) { $to = if ($from -eq 'vodka') { 'lmb' } else { 'vodka' } }
+    ConvertFrom-SharedCanon $s $to (ConvertTo-SharedCanon $s $from $value)
+}
+function Set-BogdyValue([string]$key, [string]$value) {
+    if ($key -like 'game:*') {
+        $gk = $key.Substring(5); if ($gk -notmatch '^[a-z0-9_]+$') { throw "Not a game setting: $gk" }
+        Set-GameSetting $gk (($value -replace '[\r\n]+', ' ').Trim()) 'bogdy'
+        return
+    }
+    $st = Get-BuildState 'bogdy'; $st.settings[$key] = $value; Save-BuildState 'bogdy' $st
+}
 function Set-SharedValue($s, [string]$to, [string]$value) {
-    if ($to -eq 'lmb') {
-        if (Test-BuildInstalled 'lmb') { [void](Set-LmbValue $s.l $value) } else { $st = Get-BuildState 'lmb'; $st.settings[$s.l] = $value; Save-BuildState 'lmb' $st }
-    } else { $st = Get-BuildState 'vodka'; $st.settings[$s.v] = $value; Save-BuildState 'vodka' $st }
+    switch ($to) {
+        'lmb' { if (Test-BuildInstalled 'lmb') { [void](Set-LmbValue $s.l $value) } else { $st = Get-BuildState 'lmb'; $st.settings[$s.l] = $value; Save-BuildState 'lmb' $st } }
+        'bogdy' { Set-BogdyValue $s.b $value; if ($s.b2) { Set-BogdyValue $s.b2 $value } }
+        default { $st = Get-BuildState 'vodka'; $st.settings[$s.v] = $value; Save-BuildState 'vodka' $st }
+    }
 }
 function Sync-SharedSetting([string]$from, [string]$key, [string]$value) {
+    # one setting changed in $from: the same in every other build that has it
     foreach ($s in $SharedSettings) {
-        $mine = if ($from -eq 'vodka') { $s.v } else { $s.l }
-        if ($mine -ne $key) { continue }
-        $m = Get-SharedMatch $s $from $value
-        if ($null -ne $m) { Set-SharedValue $s $(if ($from -eq 'vodka') { 'lmb' } else { 'vodka' }) $m }
+        if ((Get-SharedKey $s $from) -ne $key) { continue }
+        foreach ($to in Get-OtherBuilds $from) {
+            $k2 = Get-SharedKey $s $to; if (-not $k2) { continue }
+            # (LMB and Bogdy both keep resolution and frame rate in the shared settings.ini: nothing to copy)
+            if ($k2 -like 'game:*' -and $k2 -eq $key) { continue }
+            $m = Get-SharedMatch $s $from $value $to
+            if ($null -ne $m) { Set-SharedValue $s $to $m }
+        }
         return
     }
 }
 function Get-BuildSettingValues([string]$b) {
     if ($b -eq 'vodka') { $st = Get-BuildState 'vodka'; $vals = @{}; foreach ($g in Get-VodkaSchema) { foreach ($i in $g.items) { $vals[$i.key] = [string](Get-Opt $st.settings $i.key $i.default) } }; return $vals }
+    if ($b -eq 'bogdy') {
+        $st = Get-BuildState 'bogdy'; $gv = Get-GameValues; $defs = @{}
+        foreach ($g in Get-BogdySchema) { foreach ($i in $g.items) { $defs[$i.key] = [string]$i.default } }
+        $vals = @{}
+        foreach ($s in $SharedSettings) { foreach ($k in @($s.b, $s.b2)) { if (-not $k) { continue }; $vals[$k] = if ($k -like 'game:*') { [string](Get-Opt $gv $k.Substring(5) 'default') } else { [string](Get-Opt $st.settings $k (Get-Opt $defs $k '')) } } }
+        return $vals
+    }
     $v = Get-LmbValues; $defs = @{}
     foreach ($g in @(Get-LmbSchemaCached)) { foreach ($i in @($g.items)) { $defs[$i.key] = [string]$i.default } }
     $vals = @{}; foreach ($s in $SharedSettings) { $vals[$s.l] = [string](Get-Opt $v $s.l (Get-Opt $defs $s.l '')) }
     $vals
 }
-function Sync-AllShared([string]$from) {
-    # every shared setting copied from one build to the other (Settings > "Match vodka" / "Match LMB")
-    $to = if ($from -eq 'vodka') { 'lmb' } else { 'vodka' }
-    $src = Get-BuildSettingValues $from; $dst = Get-BuildSettingValues $to
+function Sync-AllShared([string]$from, [string[]]$to) {
+    # every shared setting copied from one build to the others (Settings > "Match ...")
+    if (-not $Builds.Contains($from)) { $from = 'vodka' }
+    if (-not $to) { $to = @(Get-OtherBuilds $from) }
+    $src = Get-BuildSettingValues $from
     $n = 0
-    foreach ($s in $SharedSettings) {
-        $k = if ($from -eq 'vodka') { $s.v } else { $s.l }; $k2 = if ($to -eq 'vodka') { $s.v } else { $s.l }
-        if (-not $src.ContainsKey($k)) { continue }
-        $m = Get-SharedMatch $s $from $src[$k]
-        if ($null -eq $m -or "$($dst[$k2])" -ceq "$m") { continue }
-        if ($s.l -like '_own:*' -and $m -eq 'off') { continue }   # an add-on you said you own is never switched off by a match
-        Set-SharedValue $s $to $m; $n++
+    foreach ($t in $to) {
+        if ($t -eq 'lmb' -and -not (Test-BuildInstalled 'lmb')) { continue }   # (LMB's values come from its own files)
+        $dst = Get-BuildSettingValues $t
+        foreach ($s in $SharedSettings) {
+            $k = Get-SharedKey $s $from; $k2 = Get-SharedKey $s $t
+            if (-not $k -or -not $k2 -or -not $src.ContainsKey($k)) { continue }
+            if ($k2 -like 'game:*' -and $k2 -eq $k) { continue }
+            $m = Get-SharedMatch $s $from $src[$k] $t
+            if ($null -eq $m -or "$($dst[$k2])" -ceq "$m") { continue }
+            if ($s.v -in 'ultimateEdition', 'viceCityPack' -and $m -eq 'off') { continue }   # an add-on you said you own is never switched off by a match
+            Set-SharedValue $s $t $m; $n++
+        }
+        Log "  settings: matched from $from to $t"
     }
-    Log "  settings: $n matched from $from to $to"
+    Log "  settings: $n matched from $from"
     $n
 }

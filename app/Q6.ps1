@@ -102,8 +102,8 @@ function Start-Q6Job([string]$type, [string]$title, $data) {
 function Get-State {
     $b = Get-ActiveBuild
     $inst = [ordered]@{}
-    foreach ($k in $Builds.Keys) { $st = Get-BuildState $k; $inst[$k] = [ordered]@{ installed = (Test-BuildInstalled $k); version = (Get-Opt $st.parts $k $null); name = $Builds[$k].Name; long = $Builds[$k].Long; blurb = $Builds[$k].Blurb } }
-    $running = @(Get-GameProcess 'vodka').Count + @(Get-GameProcess 'lmb').Count
+    foreach ($k in $Builds.Keys) { $st = Get-BuildState $k; $inst[$k] = [ordered]@{ installed = (Test-BuildInstalled $k); version = (Get-Opt $st.parts $k $null); name = $Builds[$k].Name; long = $Builds[$k].Long; blurb = $Builds[$k].Blurb; mark = $Builds[$k].Mark; nvidiaOnly = ($k -eq 'bogdy') } }
+    $running = $(if (Test-GameRunning) { 1 } else { 0 })
     $cache = Get-ReleaseCache
     $upd = 0
     if ($inst[$b].installed) { try { $rows = Get-PartRows $b; $upd = @($rows | Where-Object { $_.update -and $_.enabled }).Count } catch {} }
@@ -128,13 +128,14 @@ function Get-SettingsPayload([string]$b) {
         $locks = [ordered]@{}; if ($weather) { $locks.weatherFix = 'Off while VarIable Weather is on' }
         return [ordered]@{ build = 'vodka'; groups = @(Get-VodkaSchema); values = $vals; locks = $locks; shared = @(Get-SharedKeys 'vodka'); source = 'Q6 (passed to vodka at Play)' }
     }
+    if ($b -eq 'bogdy') { return Get-BogdySettingsPayload }
     if (-not (Test-BuildInstalled 'lmb')) { return [ordered]@{ build = 'lmb'; groups = @(); values = @{}; locks = @{}; missing = $true } }
     Use-Build 'lmb'
     $weather = (Get-WeatherModOn) -and -not (Test-PartOff 'weather')
     # the first time LMB's settings are shown, the settings both builds share are matched to vodka's
     $stL = Get-BuildState 'lmb'
     if (-not (Get-Opt $stL.settings '_matched' $null) -and (Test-BuildInstalled 'vodka')) {
-        try { [void](Sync-AllShared 'vodka') } catch { Log "  settings match: $($_.Exception.Message)" }
+        try { [void](Sync-AllShared 'vodka' @('lmb')) } catch { Log "  settings match: $($_.Exception.Message)" }
         $stL = Get-BuildState 'lmb'; $stL.settings['_matched'] = '1'; Save-BuildState 'lmb' $stL
     }
     $raw = Get-LmbSchemaCached
@@ -168,6 +169,29 @@ function Get-SettingsPayload([string]$b) {
     [ordered]@{ build = 'lmb'; groups = $groups; values = $vals; locks = $locks; shared = @(Get-SharedKeys 'lmb'); source = $source; notice = $notice; monitor = (Get-MonitorSize) }
 }
 
+function Get-BogdySettingsPayload {
+    if (-not (Test-BuildInstalled 'bogdy')) { return [ordered]@{ build = 'bogdy'; groups = @(); values = @{}; locks = @{}; missing = $true } }
+    Use-Build 'bogdy'
+    $weather = (Get-WeatherModOn) -and -not (Test-PartOff 'weather')
+    $st = Get-BuildState 'bogdy'
+    # Q6's launch settings first, then the game's own (Bogdy's settings.ini rows) on the same six tabs
+    $byTab = [ordered]@{}; foreach ($t in $LmbTabOrder) { $byTab[$t] = [ordered]@{} }
+    foreach ($g in Get-BogdySchema) { $byTab[$g.page][$g.title] = New-Object System.Collections.ArrayList; foreach ($i in $g.items) { [void]$byTab[$g.page][$g.title].Add($i) } }
+    $rows = @(); try { $rows = Get-GameTabRows 'bogdy' } catch { Log "  game settings rows: $($_.Exception.Message)" }
+    foreach ($r in $rows) {
+        if ($r.item.key -eq 'game:skip_intro') { continue }      # the launch switch above sets it
+        if (-not $byTab[$r.tab].Contains($r.group)) { $byTab[$r.tab][$r.group] = New-Object System.Collections.ArrayList }
+        [void]$byTab[$r.tab][$r.group].Add($r.item)
+    }
+    $groups = @(foreach ($t in $LmbTabOrder) { foreach ($k in $byTab[$t].Keys) { if ($byTab[$t][$k].Count) { [ordered]@{ page = $t; title = $k; items = $byTab[$t][$k].ToArray() } } } })
+    $gv = Get-GameValues
+    $vals = [ordered]@{}
+    foreach ($g in $groups) { foreach ($i in $g.items) { $vals[$i.key] = $(if ($i.key -like 'game:*') { [string](Get-Opt $gv $i.key.Substring(5) 'default') } else { [string](Get-Opt $st.settings $i.key $i.default) }) } }
+    $locks = [ordered]@{}; if ($weather) { $locks['game:weather_fix'] = 'Off while VarIable Weather is on' }
+    $notice = $null; if (-not (Get-BogdyTemplateFile)) { $notice = 'Bogdy''s own settings list (default-settings.ini) is missing from its folder: reinstall Bogdy from the Mods page.' }
+    [ordered]@{ build = 'bogdy'; groups = $groups; values = $vals; locks = $locks; shared = @(Get-SharedKeys 'bogdy'); source = 'Q6 (passed to Bogdy at Play) and the shared settings.ini'; notice = $notice; monitor = (Get-MonitorSize) }
+}
+
 function Show-OpenFile([string]$title, [string]$filter, [string]$start) {
     Add-Type -AssemblyName System.Windows.Forms
     $f = New-Object System.Windows.Forms.Form; $f.TopMost = $true
@@ -182,7 +206,7 @@ function Invoke-Api([string]$path, $body) {
     switch ($path) {
         '/api/state' { return Get-State }
         '/api/heartbeat' { $script:lastBeat = Get-Date; return @{ ok = $true } }
-        '/api/job' { return @{ job = (Get-Job); progress = (Read-Progress); running = (@(Get-GameProcess 'vodka').Count + @(Get-GameProcess 'lmb').Count) -gt 0 } }
+        '/api/job' { return @{ job = (Get-Job); progress = (Read-Progress); running = [bool](Test-GameRunning) } }
         '/api/build' {
             if (-not $Builds.Contains($body.build)) { throw 'unknown build' }
             if ($body.build -ne $b -and (Get-BackupLimits).switchSaves) { try { [void](Backup-Saves "Before switching to $($Builds[$body.build].Long)" "Saves as they were in $($Builds[$b].Long)") } catch { Log "  switch backup: $($_.Exception.Message)" } }
@@ -196,9 +220,9 @@ function Invoke-Api([string]$path, $body) {
         '/api/check' { return Start-Q6Job 'check' 'Checking for updates' @{ build = $b } }
         '/api/apply' { return Start-Q6Job 'apply' 'Installing the versions you picked' @{ build = $b; changes = @($body.changes) } }
         '/api/autoupdate' { return Start-Q6Job 'autoupdate' 'Updating everything' @{ build = $b } }
-        '/api/installbuild' { return Start-Q6Job 'installbuild' "Installing $($Builds[$body.build].Long)" @{ build = $body.build; tag = $body.tag; copyMods = [bool]$body.copyMods } }
+        '/api/installbuild' { if (-not $Builds.Contains($body.build)) { throw 'unknown build' }; return Start-Q6Job 'installbuild' "Installing $($Builds[$body.build].Long)" @{ build = $body.build; tag = $body.tag; copyMods = [bool]$body.copyMods; from = (Get-Opt $body 'from' $null) } }
         '/api/import' { return Start-Q6Job 'import' 'Bringing your Ignition setup into Q6' @{ ignition = $body.ignition; gameDir = $body.gameDir; copyData = [bool]$body.copyData; copyCache = [bool]$body.copyCache } }
-        '/api/setup/fresh' { if ($body.gameDir) { if (-not (Test-Path -LiteralPath (Join-Path $body.gameDir $GameExeName))) { throw "That folder has no $GameExeName." }; $Cfg.gameDir = $body.gameDir }; $Cfg.build = Get-Opt $body 'build' 'vodka'; $Cfg.app.setupDone = $true; Save-Q6Config; return Start-Q6Job 'installbuild' "Installing $($Builds[$Cfg.build].Long)" @{ build = $Cfg.build; copyMods = $false } }
+        '/api/setup/fresh' { if ($body.gameDir) { if (-not (Test-Path -LiteralPath (Join-Path $body.gameDir $GameExeName))) { throw "That folder has no $GameExeName." }; $Cfg.gameDir = $body.gameDir }; $Cfg.build = Get-Opt $body 'build' 'vodka'; if (-not $Builds.Contains($Cfg.build)) { $Cfg.build = 'vodka' }; $Cfg.app.setupDone = $true; Save-Q6Config; return Start-Q6Job 'installbuild' "Installing $($Builds[$Cfg.build].Long)" @{ build = $Cfg.build; copyMods = $false } }
         '/api/gamedir' {
             $gp = "$($body.path)".Trim().Trim('"')
             if ($gp -like '*.exe' -and (Test-Path -LiteralPath $gp -PathType Leaf)) { $gp = Split-Path -Parent $gp }
@@ -207,26 +231,30 @@ function Invoke-Api([string]$path, $body) {
         }
         '/api/settings' { return Get-SettingsPayload (Get-Opt $body 'build' $b) }
         '/api/native/open' { Open-NativeLauncher (Get-Opt $body 'build' $b); return @{ ok = $true } }
-        '/api/settings/match' { $n = Sync-AllShared $(if ($body.from -eq 'lmb') { 'lmb' } else { 'vodka' }); return @{ changed = $n } }
+        '/api/settings/match' { $from = Get-Opt $body 'from' 'vodka'; if (-not $Builds.Contains($from)) { $from = 'vodka' }; $to = @(Get-OtherBuilds $from -Installed); if ($body.to -and $Builds.Contains($body.to)) { $to = @($body.to) }; $n = Sync-AllShared $from $to; return @{ changed = $n } }
         '/api/settings/set' {
             $bb = Get-Opt $body 'build' $b
             $note = $null
-            if ($bb -eq 'vodka') { $st = Get-BuildState 'vodka'; $st.settings[$body.key] = "$($body.value)"; Save-BuildState 'vodka' $st } else { $note = Set-LmbValue $body.key "$($body.value)" }
+            if ($bb -eq 'vodka') { $st = Get-BuildState 'vodka'; $st.settings[$body.key] = "$($body.value)"; Save-BuildState 'vodka' $st }
+            elseif ($bb -eq 'bogdy') { Set-BogdyValue $body.key "$($body.value)" }
+            else { $note = Set-LmbValue $body.key "$($body.value)" }
             Sync-SharedSetting $bb $body.key "$($body.value)"
             return @{ ok = $true; note = $(if ($note -is [string]) { $note } else { $null }) }
         }
         '/api/game' { return Get-GameSettings (Get-Opt $body 'build' $b) }
-        '/api/game/set' { Set-GameSetting $body.key "$($body.value)"; return @{ ok = $true } }
+        '/api/game/set' { Set-GameSetting $body.key "$($body.value)" $b; return @{ ok = $true } }
         '/api/play' { $n = Start-Q6Game; $script:iconWatchUntil = (Get-Date).AddMinutes(10); return @{ ok = $true; note = $n } }
         '/api/tools' { return Get-ToolsInfo (Get-Opt $body 'build' $b) }
         '/api/runtimes' { return Start-Q6Job 'runtimes' 'Installing graphics runtimes' @{ build = $b; components = @($body.components) } }
-        '/api/warmup' { return Start-Q6Job 'warmup' 'Warming up shaders' @{ build = 'vodka' } }
+        '/api/warmup' { $wb = $(if ($b -eq 'lmb') { 'vodka' } else { $b }); return Start-Q6Job 'warmup' 'Warming up shaders' @{ build = $wb } }
         '/api/cancel' { $j = Get-Job; if ($j -and $j.cancelPid) { Stop-Process -Id $j.cancelPid -Force -ErrorAction SilentlyContinue }; return @{ ok = $true } }
         '/api/clearcache' { return Start-Q6Job 'clearcache' 'Clearing the shader cache' @{ build = $b; driver = [bool]$body.driver } }
         '/api/undo' { return Start-Q6Job 'undo' 'Undoing the last update' @{ build = $b } }
         '/api/nvheap' {
-            $exe = Join-Path (Get-BuildBin $b) $(if ($b -eq 'vodka' -and (Test-Path -LiteralPath (Join-Path (Get-BuildBin $b) 'vodka.exe'))) { 'vodka.exe' } else { 'larp.exe' })
-            Start-Process -FilePath $exe -ArgumentList @('nv-profile', '--mb', [string][int]$body.mb) -Verb RunAs -WindowStyle Hidden | Out-Null
+            $exe = Get-BuildExe $b
+            # (Bogdy's nvprofile sets the size it needs itself)
+            $na = if ($b -eq 'bogdy') { @('nvprofile') } else { @('nv-profile', '--mb', [string][int]$body.mb) }
+            Start-Process -FilePath $exe -ArgumentList $na -Verb RunAs -WindowStyle Hidden | Out-Null
             return @{ ok = $true }
         }
         '/api/saves' { return @{ profiles = (Get-SaveProfiles); active = (Get-Opt $Cfg.app 'saveProfile' 'Main'); folder = (Get-SaveRoot) } }
@@ -270,7 +298,7 @@ function Invoke-Api([string]$path, $body) {
         '/api/open' {
             if ($body.what -eq 'logs') { try { [void](Sync-BuildLogs) } catch {} }
             $t = switch ($body.what) { 'root' { $Root } 'logs' { $P.Logs } 'saves' { Get-SaveRoot } 'build' { Get-BuildRoot $b } 'game' { Get-GameDir } 'backups' { $P.Backups } 'backup' { Resolve-BackupDir $body.id } 'profiles' { $P.Saves } default { $null } }
-            if ($body.what -eq 'url' -and "$($body.url)" -match '^https://github\.com/[\w.\-]+/[\w.\-]+(/[\w./\-]*)?$') { Start-Process $body.url | Out-Null; return @{ ok = $true } }
+            if ($body.what -eq 'url' -and "$($body.url)" -match '^https://(github\.com|git\.victorybogdy\.com|victorybogdy\.com)/[\w.\-]+(/[\w.\-]+)?(/[\w./\-]*)?$') { Start-Process $body.url | Out-Null; return @{ ok = $true } }
             if ($t -and (Test-Path -LiteralPath $t)) { Start-Process explorer.exe -ArgumentList "`"$t`"" | Out-Null }
             return @{ ok = $true }
         }
@@ -354,7 +382,7 @@ try {
             # when the game closes, its logs (and the mods') are copied into LOGS
             if (((Get-Date) - $script:lastGameCheck).TotalSeconds -ge 10) {
                 $script:lastGameCheck = Get-Date
-                $now = $false; try { $now = (@(Get-GameProcess 'vodka').Count + @(Get-GameProcess 'lmb').Count) -gt 0 } catch {}
+                $now = $false; try { $now = [bool](Test-GameRunning) } catch {}
                 if ($now) { try { [void](Set-GameWindowIcon) } catch {} }      # a window it made later (or a game started elsewhere)
                 if ($script:gameWasRunning -and -not $now) { try { $c = Sync-BuildLogs; Log "  game closed: $c log(s) copied into LOGS" } catch {} }
                 $script:gameWasRunning = $now

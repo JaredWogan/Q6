@@ -1,7 +1,7 @@
 Q6
 ==
 
-One launcher for your game on PC: pick the vodka build or Larp More Better,
+One launcher for your game on PC: pick the vodka build, Larp More Better or Bogdy (VIctory Suspect, NVIDIA cards only),
 manage your mods and their versions, change settings, warm up shaders, and switch save profiles.
 
 Install
@@ -24,19 +24,22 @@ folder or the exe. Then pick:
 
 Pages
 -----
-  Play      Pick vodka or Larp More Better and play. Shows the shader build progress and your mods.
+  Play      Pick vodka, Larp More Better or Bogdy and play. Shows the shader build progress and your mods.
   Mods      Versions per mod (install, update, roll back), on/off, Hold and Skip, update all, undo.
             Q6's compatibility patches are applied after every install (listed on each mod).
             "Add a mod" takes any mod's GitHub link: Q6 installs its newest release and keeps it updated.
             "Remove" takes a mod out (its files go to Backups, so it can come back).
   Settings  The build's launch settings (simple names and descriptions) and the in-game F10 settings.
-            Both builds share your keys (bindings.ini), saves, in-game settings and the controller
-            settings they have in common. Switching builds backs up your saves first.
+            Every build shares your keys (bindings.ini), saves, in-game settings and the settings
+            they have in common (console, V-Sync, DLSS preset, controller, add-ons ...): change one
+            in any build and the others follow. Switching builds backs up your saves first.
   Saves     Save profiles with their slots, autosave and SixM save. Switch, make, back up, import
             (a folder or a zip), and give each profile a nickname and a note.
   Backups   Files updates replaced, removed mods and saves backups. Restore, pin or delete them,
             and set cleanup limits (how many to keep, how much space).
-  Tools     Shader warm-up, graphics runtimes, NVIDIA shader heap, clear the shader cache, checks.
+  Tools     Shader warm-up (Prepare for Bogdy), graphics runtimes (DLSS, Streamline, FSR, XeSS ...
+            downloaded from their makers and checked, for vodka and Bogdy), NVIDIA shader heap,
+            clear the shader cache, checks. Installing a build also installs the runtimes it needs.
   Q6        Game folder, where Q6 keeps things, updates, shortcuts.
 
 Files

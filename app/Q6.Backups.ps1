@@ -64,7 +64,7 @@ function New-BackupMeta([string]$dir, [string]$kind, [string]$title, [string]$de
 }
 
 function Restore-Backup([string]$id) {
-    if ((Get-GameProcess 'vodka').Count -or (Get-GameProcess 'lmb').Count) { throw 'Close the game first.' }
+    if (Test-GameRunning) { throw 'Close the game first.' }
     $dir = Resolve-BackupDir $id
     $m = Get-BackupMeta $dir
     switch ($m.kind) {

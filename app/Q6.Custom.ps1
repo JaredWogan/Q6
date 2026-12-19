@@ -7,7 +7,7 @@
 #>
 
 # where a file goes when the mod doesn't say: VISE plugins (.asi) in bin\plugins, plain dll mods in
-# bin\mods (what vodka and LMB load), Luau scripts in bin\scripts
+# bin\mods (what every build loads), Luau scripts in bin\scripts
 $script:CustomTargets = [ordered]@{
     auto = 'Work it out from the files'; plugins = 'bin\plugins (VISE plugins, .asi)'; mods = 'bin\mods (dll mods the build loads)'
     scripts = 'bin\scripts (VISE scripts, .luau)'; root = 'The build folder (the zip has bin\ or mods\ inside)'
@@ -205,8 +205,7 @@ function Remove-Part([string]$b, [string]$k) {
     if (-not $n) {
         if ($parts[$k].Custom) {
             $BState.custom.Remove($k); $state.Remove($k); Save-CurState
-            $other = if ($b -eq 'vodka') { 'lmb' } else { 'vodka' }; $os = Get-BuildState $other
-            if (-not ($os.custom -and $os.custom.Contains($k))) { (Get-CustomMods).Remove($k); Save-Q6Config; Register-CustomMods }
+            if (-not @(Get-OtherBuilds $b | Where-Object { $os = Get-BuildState $_; $os.custom -and $os.custom.Contains($k) }).Count) { (Get-CustomMods).Remove($k); Save-Q6Config; Register-CustomMods }
             return "$title is off the Mods page."
         }
         throw "$title has no files in $($Builds[$b].Long) to take out."
@@ -222,9 +221,7 @@ function Remove-Part([string]$b, [string]$k) {
     Save-CurState
     # an added mod no build has any more leaves the Mods page
     if ($parts[$k].Custom) {
-        $other = if ($b -eq 'vodka') { 'lmb' } else { 'vodka' }
-        $os = Get-BuildState $other
-        if (-not ($os.Contains('custom') -and $os.custom -and $os.custom.Contains($k))) { (Get-CustomMods).Remove($k); Save-Q6Config; Register-CustomMods }
+        if (-not @(Get-OtherBuilds $b | Where-Object { $os = Get-BuildState $_; $os.Contains('custom') -and $os.custom -and $os.custom.Contains($k) }).Count) { (Get-CustomMods).Remove($k); Save-Q6Config; Register-CustomMods }
     }
     try { Apply-Binds } catch {}
     try { [void](Invoke-BackupCleanup) } catch {}

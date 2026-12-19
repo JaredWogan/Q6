@@ -2,7 +2,7 @@
   Q6.Engine.ps1: what the Q6 server (Q6.ps1) and its jobs (Q6.Job.ps1) share.
     - where everything is (the install folder, with overrides from q6.json "paths")
     - q6.json (Q6's own settings) and each build's q6-state.json (installed versions, Hold, Skip, mods off)
-    - the two builds as parts (vodka and Larp More Better), next to the mods of Q6.Ported.ps1
+    - the builds as parts (vodka, Larp More Better and Bogdy), next to the mods of Q6.Ported.ps1
     - turning a mod off / on, installing a version of a part, the release cache
   Works in Windows PowerShell 5.1 (what Windows has) and PowerShell 7.
 #>
@@ -38,8 +38,8 @@ function Get-Opt($h, $k, $d) { if ($h -and $h.Contains($k) -and $null -ne $h[$k]
 
 # --- where things are ----------------------------------------------------------------------------
 function Initialize-Q6([string]$root) {
-    # the layout: <install>\LAUNCHER (Q6 itself: app, ui, assets, Q6.exe, q6.json), BUILDS (vodka, LMB),
-    # SAVES (the saves and in-game settings both builds share), LOGS (every log), BACKUPS, CACHE, TEMP
+    # the layout: <install>\LAUNCHER (Q6 itself: app, ui, assets, Q6.exe, q6.json), BUILDS (vodka, LMB, Bogdy),
+    # SAVES (the saves and in-game settings every build shares), LOGS (every log), BACKUPS, CACHE, TEMP
     $script:Launcher = Split-Path -Parent $PSScriptRoot
     if ((Split-Path -Leaf $Launcher) -ieq 'LAUNCHER') { $root = Split-Path -Parent $Launcher }
     elseif (-not $root) { $root = $Launcher }
@@ -117,7 +117,17 @@ function Sync-Q6Config {
     $s = Get-CfgStamp
     if ($s -eq $script:cfgStamp) { return }
     $c = Read-Json $CfgFile $null
-    if ($c) { foreach ($k in 'paths', 'builds', 'app') { if (-not $c.Contains($k) -or -not $c[$k]) { $c[$k] = [ordered]@{} } }; $script:Cfg = $c }
+    if ($c) {
+        foreach ($k in 'paths', 'builds', 'app') { if (-not $c.Contains($k) -or -not $c[$k]) { $c[$k] = [ordered]@{} } }
+        # a job's q6.json holds the playtime it read when it started: the time counted since then stays
+        $old = Get-Opt $Cfg.app 'playtime' $null; $new = Get-Opt $c.app 'playtime' $null
+        if ($old -is [System.Collections.IDictionary]) {
+            if (-not ($new -is [System.Collections.IDictionary])) { $c.app['playtime'] = $old }
+            else { foreach ($k in @($old.Keys)) { if ($k -notin 'pid', 'until' -and [int64]$old[$k] -gt [int64](Get-Opt $new $k 0)) { $new[$k] = $old[$k] } }; foreach ($k in 'pid', 'until') { $new[$k] = $old[$k] } }
+            foreach ($k in 'playtimeSaved') { if ($Cfg.app.Contains($k)) { $c.app[$k] = $Cfg.app[$k] } }
+        }
+        $script:Cfg = $c
+    }
     $script:cfgStamp = $s
 }
 function Log($m) {
@@ -173,18 +183,33 @@ function Find-Ignition {
 
 # --- the builds ----------------------------------------------------------------------------------
 $script:Builds = [ordered]@{
-    vodka = [ordered]@{ Key = 'vodka'; Name = 'vodka'; Long = 'vodka'; Repo = 'skuza-oss/vodka'; Asset = '^vodka-win64\.zip$'; Sums = '^SHA256SUMS\.txt$'
+    vodka = [ordered]@{ Key = 'vodka'; Name = 'vodka'; Long = 'vodka'; Mark = 'V'; Repo = 'skuza-oss/vodka'; Asset = '^vodka-win64\.zip$'; Sums = '^SHA256SUMS\.txt$'; Exe = 'vodka.exe'
                         Blurb = 'skuza''s fork: the vodka launcher''s fixes, MFG Unlocker, DualSense, shader replacements.' }
-    lmb   = [ordered]@{ Key = 'lmb'; Name = 'LMB'; Long = 'Larp More Better'; Repo = 'larp-more-better/larp-more-better'; Asset = '^(?!.*(?i:source|symbol|pdb|debug|dropin))(larp-more-better-v|LarpMoreBetter-v?)\d[\w.-]*\.zip$'; Sums = '^SHA256SUMS\.txt$'
+    lmb   = [ordered]@{ Key = 'lmb'; Name = 'LMB'; Long = 'Larp More Better'; Mark = 'L'; Repo = 'larp-more-better/larp-more-better'; Asset = '^(?!.*(?i:source|symbol|pdb|debug|dropin))(larp-more-better-v|LarpMoreBetter-v?)\d[\w.-]*\.zip$'; Sums = '^SHA256SUMS\.txt$'; Exe = 'larp.exe'
                         Blurb = 'The Frontier lineage: native shader translation, HDR, the Skodar frame generator, per-CPU builds.' }
+    # VIctory Suspect, the NVIDIA edition of VIctory Bogdy (a vodka descendant): its releases are on its
+    # own Gitea (a three-part Repo is host/owner/name, read through Gitea's API), its program victory-suspect.exe
+    bogdy = [ordered]@{ Key = 'bogdy'; Name = 'Bogdy'; Long = 'Bogdy (VIctory Suspect)'; Mark = 'B'; Repo = 'git.victorybogdy.com/victory-bogdy/victory-suspect'; Asset = '^VIctory-Suspect-v\d[\d.]*\.zip$'; Sums = '^SHA256SUMS\.txt$'; Exe = 'victory-suspect.exe'
+                        Blurb = 'VIctory Bogdy for NVIDIA cards only: DLSS, DLAA, Ray Reconstruction, Reflex and DLSS frame generation.' }
 }
 function Get-BuildRoot([string]$b) { Join-Path $P.Builds $b }
 function Get-BuildBin([string]$b) { Join-Path (Get-BuildRoot $b) 'bin' }
+function Get-BuildExe([string]$b) {
+    # the build's own program (vodka: vodka.exe, or larp.exe in older ones)
+    $bin = Get-BuildBin $b
+    if ($b -eq 'vodka' -and -not (Test-Path -LiteralPath (Join-Path $bin 'vodka.exe'))) { return Join-Path $bin 'larp.exe' }
+    Join-Path $bin $Builds[$b].Exe
+}
 function Test-BuildInstalled([string]$b) {
     $bin = Get-BuildBin $b
     if ($b -eq 'vodka') { return (Test-Path -LiteralPath (Join-Path $bin 'vodka.exe')) -or (Test-Path -LiteralPath (Join-Path $bin 'larp.exe')) }
+    if ($b -eq 'bogdy') { return Test-Path -LiteralPath (Join-Path $bin 'victory-suspect.exe') }
     # 0.6: bin\launch.ps1 starts it; 0.7: its own larp-launcher.exe beside bin
     (Test-Path -LiteralPath (Join-Path $bin 'larp.exe')) -and ((Test-Path -LiteralPath (Join-Path $bin 'launch.ps1')) -or (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $bin) 'larp-launcher.exe')))
+}
+function Get-OtherBuilds([string]$b, [switch]$Installed) {
+    # every build but $b (the ones installed, with -Installed)
+    @($Builds.Keys | Where-Object { $_ -ne $b -and (-not $Installed -or (Test-BuildInstalled $_)) })
 }
 function Get-ActiveBuild { $b = Get-Opt $Cfg 'build' 'vodka'; if ($Builds.Contains($b)) { $b } else { 'vodka' } }
 function Get-BuildState([string]$b) {
@@ -312,6 +337,27 @@ $parts['lmb'] = @{
         Sync-ShaderReplace (Join-Path $root 'bin\shader-replace') (Join-Path $bin 'shader-replace') $rel.Tag
     }
 }
+$parts['bogdy'] = @{
+    Name = 'Bogdy (VIctory Suspect)'; Repo = $Builds.bogdy.Repo; Asset = $Builds.bogdy.Asset; Sums = $Builds.bogdy.Sums; Core = 'bogdy'
+    Present = { Test-BuildInstalled 'bogdy' }
+    Local   = {
+        if ($state['bogdy']) { return $state['bogdy'] }
+        $bi = Join-Path $bin 'build-info.json'
+        if (Test-Path -LiteralPath $bi) { try { $vv = (Get-Content -LiteralPath $bi -Raw | ConvertFrom-Json).version; if ($vv) { return "v$vv" } } catch {} }
+        $null
+    }
+    Apply   = { param($rel)
+        # the engine package: victory-suspect.exe with D3D12\, fsr\, shader-replace\, SDL3.dll and
+        # default-settings.ini beside it. It goes into bin\ (where vodka's layout keeps the program), so
+        # bin\mods, bin\plugins and VISE's loader work as they do for vodka. NVIDIA's own files (dlss\,
+        # streamline\) aren't in it: the runtimes (Q6.Runtimes.ps1) bring them, and an update keeps them.
+        $dir = Expand-Asset (Get-Asset $rel 'bogdy') 'bogdy'
+        $root = Find-Root $dir 'victory-suspect.exe'
+        [void](Need-File $root 'default-settings.ini' 'default-settings.ini')
+        Copy-Tree $root $bin $null
+        Sync-ShaderReplace (Join-Path $root 'shader-replace') (Join-Path $bin 'shader-replace') $rel.Tag
+    }
+}
 function Sync-ShaderReplace([string]$new, [string]$old, [string]$tag) {
     # the shader-replace folder must be exactly the release's pack: vodka's PC check flags any other file
     # ("Restore the entire shader-replace folder from the matching release"), and a file from another
@@ -380,12 +426,13 @@ $script:PartInfo = [ordered]@{
               Patches = @('Wheel on U, or LT + Y + hold D-pad Left on the pad', 'A quick press, Space, Backspace or A / B / X stops an emote', 'Nearby NPCs join, new ones keep joining, busier streets while they dance', 'Its pose engine or Kerosene''s body shape: switch below')
               Files = @('bin\plugins\vi-emotes-pose.asi', 'bin\scripts\vi_emotes.luau') }
     pandamart = @{ Title = 'PandaMart'; Kind = 'Phone'; Desc = 'A shopping app on the phone: buy furniture and place it in homes you own, plus pets, vehicles, a private driver, medical cover and an arms dealer. Open the phone and pick PandaMart (or Y on its home screen).'
-              Patches = @('Older PandaMart dlls are taken out on update (two at once hide map markers)', 'Your prices in pandamart.ini stay on update; the photo catalog is replaced', 'Its saves go beside your game saves in Q6\SAVES', 'On LMB, the build''s spin-lock speed-up stays off while it''s on (it changes the code PandaMart''s businesses check)')
+              Patches = @('Older PandaMart dlls are taken out on update (two at once hide map markers)', 'Your prices in pandamart.ini stay on update; the photo catalog is replaced', 'Its saves (phonemod-saves) go beside your game saves in Q6\SAVES for every build, switch with your save profile and are in every saves backup', 'On LMB, the build''s spin-lock speed-up stays off while it''s on (it changes the code PandaMart''s businesses check)')
               Files = @('bin\mods\phonemod*.dll') }
 }
 $script:ModOrder = @('vise', 'kerosene', 'menyoo', 'radio', 'weather', 'achievements', 'sixm', 'emotes', 'pandamart')
 . (Join-Path $PSScriptRoot 'Q6.Custom.ps1')
 . (Join-Path $PSScriptRoot 'Q6.Backups.ps1')
+. (Join-Path $PSScriptRoot 'Q6.Runtimes.ps1')
 function Get-PartFiles([string]$k) {
     # the files that make a mod load (moving them out turns it off); Menyoo's dll is whichever is Menyoo's
     $i = $PartInfo[$k]; $out = @()

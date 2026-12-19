@@ -1,0 +1,12 @@
+{
+  "console": "series-x",
+  "skipIntro": "on",
+  "ultimateEdition": "on",
+  "viceCityPack": "on",
+  "useMfgUnlocker": "off",
+  "streamBudget": "default",
+  "cardBudget": "default",
+  "disableNativeMods": "off",
+  "gpuCrashDiagnostics": "off",
+  "extraEnv": ""
+}

@@ -71,7 +71,7 @@ try {
     switch ($job.type) {
         'check' {
             # the build in use (its own name in the progress box), then its mods
-            $keys = @($(if ($job.build -in 'vodka', 'lmb') { $job.build } else { 'vodka'; 'lmb' })) + $ModOrder
+            $keys = @($(if ($Builds.Contains($job.build)) { $job.build } else { $Builds.Keys })) + $ModOrder
             $n = 0
             foreach ($k in $keys) { Set-JobStep "Checking $($parts[$k].Name) ..." (100 * $n / $keys.Count); [void](Update-ReleaseCache @($k)); $n++ }
             $J.result = 'checked'
@@ -109,15 +109,21 @@ try {
         'installbuild' {
             $b = $job.build
             Use-Build $b
-            $other = if ($b -eq 'vodka') { 'lmb' } else { 'vodka' }
+            # the mods come from the build picked to copy from (else the first other one installed)
+            $other = Get-Opt $job 'from' $null
+            if (-not $other -or -not (Test-BuildInstalled $other)) { $other = @(Get-OtherBuilds $b -Installed) | Select-Object -First 1 }
             Backup-SavesFirst "installing $($Builds[$b].Long) $($job.tag)"
             Set-JobStep "Downloading $($Builds[$b].Long) ..." 2
             Install-PartVersion $b (Get-RelFromCache $b $job.tag)
-            if ($b -eq 'vodka' -and -not (Test-Path -LiteralPath (Join-Path $bin 'dlss')) -and (Test-Path -LiteralPath (Join-Path $bin 'scripts\get-runtimes.ps1'))) {
-                Set-JobStep 'Getting the graphics runtimes (DLSS, Streamline, FSR, ...) ...' 50
-                & (Join-Path $bin 'scripts\get-runtimes.ps1') -Destination $bin *>&1 | ForEach-Object { Log "  $_" }
+            # the graphics runtimes it needs and doesn't ship (DLSS, Streamline, ...): from another build that
+            # has the same files, else from their makers
+            $rtNeed = @(Get-RuntimeNeeds $b)
+            if ($rtNeed.Count) {
+                foreach ($o in Get-OtherBuilds $b -Installed) { [void](Copy-RuntimesFrom $b $o) }
+                $rtNeed = @(Get-RuntimeNeeds $b)
+                if ($rtNeed.Count) { Set-JobStep 'Getting the graphics runtimes (DLSS, Streamline, ...) ...' 40; foreach ($n in (Install-Runtimes $b $rtNeed)) { if ($n -match 'not installed') { Add-Note $n } } }
             }
-            if ($job.copyMods -and (Test-BuildInstalled $other)) {
+            if ($job.copyMods -and $other -and (Test-BuildInstalled $other)) {
                 $span = 40 / [math]::Max(1, @(Get-ModFilesFrom $other).Count); $at = 55
                 foreach ($d in Get-ModFilesFrom $other) { Copy-WithProgress (Join-Path (Get-BuildRoot $other) $d) (Join-Path (Get-BuildRoot $b) $d) @() @() "Copying your mods ($d)" $at $span; $at += $span }
                 foreach ($f in 'bin\xinput1_4.dll', 'bin\vise_core.dll', 'bin\vise-bundle.json', 'bin\vise.ini', 'bin\version.dll') { $s = Join-Path (Get-BuildRoot $other) $f; if (Test-Path -LiteralPath $s) { Copy-Item -LiteralPath $s -Destination (Join-Path (Get-BuildRoot $b) $f) -Force } }
@@ -164,14 +170,42 @@ try {
         }
         'runtimes' {
             Use-Build $job.build
-            $s = Join-Path $bin 'scripts\get-runtimes.ps1'
-            if (-not (Test-Path -LiteralPath $s)) { throw 'This vodka has no runtime installer (bin\scripts\get-runtimes.ps1).' }
-            $comp = @($job.components); if (-not $comp.Count) { $comp = @('D3D12', 'DLSS', 'Streamline', 'MFG', 'FSR', 'XeSS', 'SDL3') }
-            Set-JobStep "Downloading $($comp -join ', ') ..." 10
-            & $s -Destination $bin -Components $comp *>&1 | ForEach-Object { Log "  $_"; Set-JobStep "$_" }
+            if (-not (Test-BuildInstalled $job.build)) { throw "Install $($Builds[$job.build].Long) first." }
+            $comp = @($job.components); if (-not $comp.Count) { $comp = @(Get-RuntimeNeeds $job.build) }
+            if (-not $comp.Count) { Add-Note 'Every runtime this build needs is there and verified.'; $J.result = 'runtimes'; break }
+            foreach ($o in Get-OtherBuilds $job.build -Installed) { [void](Copy-RuntimesFrom $job.build $o) }
+            foreach ($n in (Install-Runtimes $job.build $comp)) { Add-Note $n }
             $J.result = 'runtimes'
         }
         'warmup' {
+            if ($job.build -eq 'bogdy') {
+                # Bogdy's launcher's PREPARE: victory-suspect.exe prepare with the start's variables;
+                # it prints "PROGRESS done/total" (translating) and "prepare done / total made" (pipelines)
+                Use-Build 'bogdy'
+                $game = Get-GameDir; if (-not $game) { throw 'Pick the game folder first.' }
+                $exe = Get-BuildExe 'bogdy'
+                $L = Get-BogdyLaunch $BState.settings $bin $false $game
+                $L.Env.LARP_DATA_DIR = $P.Data      # (as at Play)
+                New-Item -ItemType Directory -Force -Path $L.Env.BOGDY_CACHE_DIR | Out-Null
+                foreach ($k in @([Environment]::GetEnvironmentVariables().Keys)) { if ("$k" -match '^(BOGDY|VICTORY)_' -and -not $L.Env.Contains("$k")) { $L.Env["$k"] = '' } }
+                $log = Join-Path $P.Logs 'warmup-bogdy.log'
+                Log "  $exe prepare"
+                $pt = Start-Hidden $exe 'prepare' $log $L.Env $bin
+                $J.cancelPid = $pt.Id
+                while (-not $pt.HasExited) {
+                    Start-Sleep -Milliseconds 700
+                    $tail = @(Get-Content -LiteralPath $log -Tail 8 -ErrorAction SilentlyContinue)
+                    [array]::Reverse($tail)
+                    foreach ($l in $tail) {
+                        if ($l -match '^\s*PROGRESS\s+(\d+)\s*/\s*(\d+)') { $a = [double]$matches[1]; $z = [double]$matches[2]; if ($z -gt 0) { Set-JobStep ("Translating shaders: {0:N0} of {1:N0}" -f $a, $z) (50 * $a / $z) }; break }
+                        if ($l -match '^\s*prepare\s+(\d+)\s*/\s*(\d+)\s*made') { $a = [double]$matches[1]; $z = [double]$matches[2]; if ($z -gt 0) { Set-JobStep ("Making pipelines: {0:N0} of {1:N0}" -f $a, $z) (50 + 50 * $a / $z) }; break }
+                        if ($l -match 'scanning for shaders') { Set-JobStep 'Finding the game''s shaders ...'; break }
+                    }
+                }
+                if ($pt.ExitCode) { throw "Bogdy's shader warm-up stopped (exit $($pt.ExitCode)); see $log" }
+                $J.result = 'warmed'
+                break
+            }
             Use-Build 'vodka'
             $game = Get-GameDir; if (-not $game) { throw 'Pick the game folder first.' }
             $exe = Join-Path $bin 'vodka.exe'
@@ -201,7 +235,7 @@ try {
         }
         'clearcache' {
             $b = $job.build
-            $dirs = if ($b -eq 'vodka') { @((Join-Path $P.Cache 'vodka\shaders'), (Join-Path $P.Cache 'vodka\pipelines')) } else { @((Join-Path (Get-BuildRoot 'lmb') 'cache-v06'), (Join-Path $env:LOCALAPPDATA 'larp-epoch3-frontier\cache-v06'), (Join-Path $P.Cache 'lmb')) }
+            $dirs = if ($b -eq 'bogdy') { @((Join-Path $P.Cache 'bogdy')) } elseif ($b -eq 'vodka') { @((Join-Path $P.Cache 'vodka\shaders'), (Join-Path $P.Cache 'vodka\pipelines')) } else { @((Join-Path (Get-BuildRoot 'lmb') 'cache-v06'), (Join-Path $env:LOCALAPPDATA 'larp-epoch3-frontier\cache-v06'), (Join-Path $P.Cache 'lmb')) }
             if ($job.driver) { $dirs += @(Get-DriverCaches | ForEach-Object { $_.Path }) }
             $i = 0
             foreach ($d in $dirs) {

@@ -64,10 +64,10 @@ function renderPlay() {
   const b = S.build, bi = S.builds[b];
   $('#heroBuildLong').textContent = bi.long;
   const box = $('#buildCards'); box.innerHTML = '';
-  for (const k of ['vodka', 'lmb']) {
+  for (const k of Object.keys(S.builds)) {
     const x = S.builds[k];
     const c = h(`<div class="bcard ${k === b ? 'on' : ''}" data-b="${k}" role="button" tabindex="0">
-      <div class="bc-top"><div class="mark">${k === 'vodka' ? 'V' : 'L'}</div>
+      <div class="bc-top"><div class="mark">${esc(x.mark || x.name[0])}</div>
         <div><div class="bc-name">${esc(x.long)}</div><div class="bc-ver">${x.installed ? esc(x.version || 'installed') : 'Not installed'}</div></div>
         <div class="bc-state">${k === b ? 'Active' : x.installed ? 'Switch' : 'Get it'}</div></div>
       <p>${esc(x.blurb)}</p></div>`);
@@ -77,7 +77,7 @@ function renderPlay() {
   const chips = $('#chips'); chips.innerHTML = '';
   const add = (html, cls, fn) => { const c = h(`<span class="chip ${cls || ''}">${html}</span>`); if (fn) { c.classList.add('link'); c.onclick = fn; } chips.appendChild(c); return c; };
   const PT = S.playtime || {};
-  if (PT.total) { const c = add(`Played <b>${hrs(PT.total)}</b>`); c.title = `vodka ${hrs(PT.vodka)} · Larp More Better ${hrs(PT.lmb)}` + (PT.ignition ? ` (includes ${hrs(PT.ignition)} from Ignition)` : ''); }
+  if (PT.total) { const c = add(`Played <b>${hrs(PT.total)}</b>`); c.title = Object.keys(S.builds).map(k => `${S.builds[k].long} ${hrs(PT[k])}`).join(' · ') + (PT.ignition ? ` (includes ${hrs(PT.ignition)} from Ignition)` : ''); }
   if (bi.installed) add(`<span class="dot"></span>${esc(bi.long)} <b>${esc(bi.version || '')}</b>`);
   if (S.updates) add(`<span class="dot"></span><b>${S.updates}</b> update${S.updates > 1 ? 's' : ''} ready`, 'warn', () => go('mods'));
   else add(`Checked <b>${ago(S.checked)}</b>`, '', () => go('mods'));
@@ -146,12 +146,14 @@ function askGameDir() {
   $('#agExe').onclick = () => safe(async () => { const r = await api('pickexe', {}); if (r.path) $('#agPath').value = r.path; });
 }
 function installBuild(k) {
-  const other = k === 'vodka' ? 'lmb' : 'vodka';
-  const hasOther = S.builds[other].installed;
-  modal(`<h3>Install ${esc(S.builds[k].long)}</h3><p>Q6 downloads the newest release into <code>${esc(S.paths.Builds)}\\${k}</code>. Your saves are shared, so they come along.</p>
-    ${hasOther ? `<div class="ticks"><label><input type="checkbox" class="check" id="cpMods" checked> Bring my mods and their settings from ${esc(S.builds[other].long)}</label></div>` : ''}
+  const others = Object.keys(S.builds).filter(o => o !== k && S.builds[o].installed);
+  const pref = others.includes(S.build) ? S.build : others[0];
+  const hasOther = others.length > 0;
+  const nv = S.builds[k].nvidiaOnly ? '<p class="muted">For NVIDIA graphics cards only (RTX recommended). Q6 also downloads NVIDIA\'s DLSS and Streamline files it needs, checked against their known fingerprints.</p>' : '';
+  modal(`<h3>Install ${esc(S.builds[k].long)}</h3><p>Q6 downloads the newest release into <code>${esc(S.paths.Builds)}\\${k}</code>, then the graphics runtimes it needs. Your saves, keys and shared settings come along.</p>${nv}
+    ${hasOther ? `<div class="ticks"><label><input type="checkbox" class="check" id="cpMods" checked> Bring my mods and their settings from <select id="cpFrom">${others.map(o => `<option value="${o}" ${o === pref ? 'selected' : ''}>${esc(S.builds[o].long)}</option>`).join('')}</select></label></div>` : ''}
     <div class="foot"><button class="btn ghost" data-close>Not now</button><button class="btn primary" data-ok>Install</button></div>`,
-    async c => { await startJob('installbuild', { build: k, copyMods: hasOther && $('#cpMods', c).checked }); });
+    async c => { await startJob('installbuild', { build: k, copyMods: hasOther && $('#cpMods', c).checked, from: hasOther ? $('#cpFrom', c).value : null }); });
 }
 
 // --- jobs ---------------------------------------------------------------------------------------
@@ -258,9 +260,10 @@ function renderMods() {
   renderPending();
 }
 function removeMod(r) {
-  const other = S.build === 'vodka' ? 'Larp More Better' : 'vodka';
+  const inst = Object.keys(S.builds).filter(o => o !== S.build && S.builds[o].installed).map(o => S.builds[o].long);
+  const other = inst.length ? inst.join(' and ') : 'any other build';
   const warn = r.key === 'vise' ? ' Most mods need VISE: Custom Radio, VI Emotes and Kerosene stop loading without it.' : '';
-  confirmBox(`Remove ${r.title}?`, `Takes ${esc(r.title)} out of <b>${esc(S.builds[S.build].long)}</b> (${esc(other)} keeps its copy). Its files, settings included, go to the Backups page, so you can bring it back.${warn}`, 'Remove', () => safe(() => startJob('mod/remove', { part: r.key })));
+  confirmBox(`Remove ${r.title}?`, `Takes ${esc(r.title)} out of <b>${esc(S.builds[S.build].long)}</b> (${esc(other)} keep${inst.length === 1 ? 's' : ''} its copy). Its files, settings included, go to the Backups page, so you can bring it back.${warn}`, 'Remove', () => safe(() => startJob('mod/remove', { part: r.key })));
 }
 $('#addModBtn').onclick = () => safe(async () => {
   const t = (await api('mod/targets')).targets;
@@ -305,12 +308,13 @@ function renderSettings() {
   const d = setData; if (!d) return;
   const bl = S.builds[S.build].long;
   $('#setSub').innerHTML = setScope === 'launch'
-    ? `How <b>${esc(bl)}</b> starts. ${d.missing ? '' : 'Saved as you change them, used at the next Play.'} Your keys, saves and in-game settings are the same in both builds.`
-    : `The game's own graphics settings (the F10 menu's), shared by both builds.${d.exists ? '' : ' The game hasn\'t made its settings file yet: these are the defaults.'}`;
+    ? `How <b>${esc(bl)}</b> starts. ${d.missing ? '' : 'Saved as you change them, used at the next Play.'} Your keys, saves and in-game settings are the same in every build.`
+    : `The game's own graphics settings (the F10 menu's), shared by every build.${d.exists ? '' : ' The game hasn\'t made its settings file yet: these are the defaults.'}`;
   const tabs = $('#setTabs'), list = $('#setList'); tabs.innerHTML = ''; list.innerHTML = '';
+  $('#setNative').hidden = S.build === 'bogdy';
   // the two builds keep their shared settings in step on every change: no match button
   if (d.missing) { list.appendChild(h(`<div class="card empty"><h3>${esc(bl)} isn't installed</h3><p>Its settings are read from the build itself, so they show once it's installed.</p></div>`)); return; }
-  if (d.notice) list.appendChild(h(`<div class="card empty"><h3>Settings move to a new file</h3><p>${esc(d.notice)}</p></div>`));
+  if (d.notice) list.appendChild(h(`<div class="card empty"><h3>${S.build === 'bogdy' ? 'Something is missing' : 'Settings move to a new file'}</h3><p>${esc(d.notice)}</p></div>`));
   const pages = [...new Set(d.groups.map(g => g.page))];
   if (!setTab || !pages.includes(setTab)) setTab = pages[0];
   const q = $('#setSearch').value.trim().toLowerCase();
@@ -327,7 +331,7 @@ function renderSettings() {
       const val = d.values[i.key] ?? i.default; const lock = d.locks && d.locks[i.key];
       const row = h(`<div class="srow ${i.type === 'text' || i.type === 'line' ? 'wide' : ''}"><div>
         <div class="s-label">${esc(i.label)} ${val !== i.default && i.type !== 'text' && i.type !== 'line' ? '<span class="changed" title="Changed from the default"></span>' : ''}
-          ${i.effect ? `<span class="eff ${i.effect}">${i.effect === 'live' ? 'live' : 'next start'}</span>` : ''} ${(d.shared || []).includes(i.key) ? `<span class="eff shared" title="Changing it here changes it in the other build too">shared with ${S.build === 'vodka' ? 'LMB' : 'vodka'}</span>` : ''} ${lock ? `<span class="lock">${esc(lock)}</span>` : ''}</div>
+          ${i.effect ? `<span class="eff ${i.effect}">${i.effect === 'live' ? 'live' : 'next start'}</span>` : ''} ${(d.shared || []).includes(i.key) ? `<span class="eff shared" title="Changing it here changes it in the other builds too">shared with ${Object.keys(S.builds).filter(o => o !== S.build).map(o => S.builds[o].name).join(' and ')}</span>` : ''} ${lock ? `<span class="lock">${esc(lock)}</span>` : ''}</div>
         ${i.hint ? `<div class="s-hint">${esc(i.hint)}</div>` : ''}</div><div class="s-ctl"></div></div>`);
       row.title = i.key;   // the option's own name, for anyone who wants it, without cluttering the page
       const ctl = $('.s-ctl', row);
@@ -463,7 +467,7 @@ function renderBackups() {
     <div class="lim-row"><span>Keep at most</span><input type="number" min="0" id="limKeep" value="${L.keep}"><span class="muted">backups (0 = no limit)</span></div>
     <div class="lim-row"><span>Use at most</span><input type="number" min="0" step="1" id="limGB" value="${L.maxGB}"><span class="muted">GB (0 = no limit)</span></div>
     <div class="lim-row sw"><button class="switch ${L.auto ? 'on' : ''}" id="limAuto"></button><span>Clean up by itself after each new backup</span></div>
-    <div class="lim-row sw"><button class="switch ${L.switchSaves ? 'on' : ''}" id="limSwitch"></button><span>Back up the saves when switching between vodka and LMB</span></div>
+    <div class="lim-row sw"><button class="switch ${L.switchSaves ? 'on' : ''}" id="limSwitch"></button><span>Back up the saves when switching between builds</span></div>
     <div class="lim-row sw"><button class="switch ${L.updateSaves ? 'on' : ''}" id="limUpd"></button><span>Back up the saves before every update or install</span></div>`;
   const setLim = o => safe(async () => { bk = await api('backups/limits', o); renderBackups(); toast('Saved'); });
   $('#limKeep').onchange = e => setLim({ keep: +e.target.value || 0 });
@@ -515,22 +519,30 @@ async function loadTools() {
     const el = tool('fire', 'Warm up shaders', `<p>Builds the game's shaders before you play, so the first drive doesn't stutter. Do it after an update. What it builds: <b>${esc({ full: 'everything', balanced: 'what you have seen before', fast: 'shaders only' }[t.prepareMode] || t.prepareMode)}</b> (Settings > Performance).</p>
       <div class="row"><button class="btn primary" id="warmBtn">Warm up now</button><span class="muted" style="font-size:12.5px">Progress shows in the task panel.</span></div>`);
     g.appendChild(el); $('#warmBtn', el).onclick = () => safe(() => startJob('warmup'));
+  } else if (t.build === 'bogdy') {
+    const el = tool('fire', 'Prepare shaders', `<p>Translates the game's shaders and makes their pipelines before you play (what Bogdy's own launcher calls Prepare), so the first drive doesn't stutter. Do it after an update or a driver update. It takes a while once.</p>
+      <div class="row"><button class="btn primary" id="warmBtn" ${t.installed ? '' : 'disabled'}>Prepare now</button><span class="muted" style="font-size:12.5px">Progress shows in the task panel.</span></div>`);
+    g.appendChild(el); $('#warmBtn', el).onclick = () => safe(() => startJob('warmup'));
   } else {
     g.appendChild(tool('fire', 'Shader building', `<p>Larp More Better builds shaders as the game starts, with a progress bar on the Play page. "Precompile before start" in Settings > Setup builds every one first.</p>`));
   }
-  // runtimes
-  if (vodka) {
-    const rows = t.runtimes.map(r => `<label><input type="checkbox" class="check" value="${r.key}" ${!r.installed && r.basic ? 'checked' : ''}> ${esc(r.name)} ${r.installed ? '<span class="ok">installed</span>' : ''}</label>`).join('');
-    const el = tool('box', 'Graphics runtimes', `<p>DLSS, Streamline, FSR, XeSS and friends, downloaded from their makers and checked (vodka's own installer).</p><div class="rtlist">${rows}</div>
-      <div class="row"><button class="btn primary" id="rtBtn" ${t.runtimesScript ? '' : 'disabled'}>Install ticked</button>${t.runtimesScript ? '' : '<span class="muted">Install vodka first.</span>'}</div>`);
+  // runtimes: Q6's own installer (the same files and fingerprints as vodka's launcher)
+  if (t.build !== 'lmb') {
+    const st = { verified: '<span class="ok">verified</span>', unverified: '<span class="bad">different file</span>', missing: '' };
+    const rows = (t.runtimes || []).map(r => `<label title="${esc(r.detail || '')}"><input type="checkbox" class="check" value="${r.key}" ${r.status !== 'verified' && r.need ? 'checked' : ''}> ${esc(r.name)} ${st[r.status] || ''}${r.need && r.status !== 'verified' ? ' <span class="need">needed</span>' : ''}</label>`).join('');
+    const miss = (t.runtimes || []).filter(r => r.need && r.status !== 'verified').length;
+    const intro = t.build === 'bogdy' ? 'NVIDIA\'s DLSS, Ray Reconstruction and Streamline (Bogdy\'s package leaves them out), plus optional extras. Downloaded from their makers and checked against their known fingerprints and signatures.' : 'DLSS, Streamline, FSR, XeSS and friends, downloaded from their makers and checked against their known fingerprints and signatures (the same set as vodka\'s own launcher).';
+    const el = tool('box', 'Graphics runtimes', `<p>${intro}</p>${miss ? `<p class="muted"><b>${miss}</b> needed runtime${miss > 1 ? 's are' : ' is'} missing.</p>` : ''}<div class="rtlist">${rows}</div>
+      <div class="row"><button class="btn primary" id="rtNeed" ${t.runtimesScript && miss ? '' : 'disabled'}>Install what's needed</button><button class="btn" id="rtBtn" ${t.runtimesScript ? '' : 'disabled'}>Install ticked</button>${t.runtimesScript ? '' : `<span class="muted">Install ${esc(S.builds[t.build].name)} first.</span>`}</div>`);
     g.appendChild(el);
+    $('#rtNeed', el).onclick = () => safe(() => startJob('runtimes', { components: [] }));
     $('#rtBtn', el).onclick = () => safe(() => { const c = $$('.rtlist input:checked', el).map(i => i.value); if (!c.length) return toast('Tick at least one'); return startJob('runtimes', { components: c }); });
   } else {
     g.appendChild(tool('box', 'Graphics runtimes', `<p>Larp More Better ships DLSS, FSR and Streamline in its package: an update brings the newest ones.</p>`));
   }
   // NVIDIA heap
-  const nv = tool('chip', 'NVIDIA shader heap', `<p>NVIDIA's driver gives games 512 MB for shaders, which can crash right after the loading screen (0x887A0005). Raise it once for ${vodka ? 'vodka' : 'larp.exe'}. Windows asks for permission.</p>
-    <div class="row"><button class="btn" data-mb="2048">2048 MB (12 GB+ cards)</button><button class="btn" data-mb="1024">1024 MB (8-10 GB)</button></div>`);
+  const nv = tool('chip', 'NVIDIA shader heap', `<p>NVIDIA's driver gives games 512 MB for shaders, which can crash right after the loading screen (0x887A0005). Raise it once for ${esc(t.exe)}. Windows asks for permission.</p>
+    <div class="row">${t.build === 'bogdy' ? '<button class="btn" data-mb="0">Set it for Bogdy</button>' : '<button class="btn" data-mb="2048">2048 MB (12 GB+ cards)</button><button class="btn" data-mb="1024">1024 MB (8-10 GB)</button>'}</div>`);
   g.appendChild(nv); $$('[data-mb]', nv).forEach(b => b.onclick = () => safe(async () => { await api('nvheap', { mb: +b.dataset.mb }); toast('Asked Windows for permission ...'); }));
   // cache
   const cc = tool('trash', 'Shader cache', `<p>${(t.cacheMb / 1024).toFixed(1)} GB in <span class="mono">${esc(t.cacheDir)}</span>. Clear it if the picture glitches after an update. The next start rebuilds it (slow once). Saves and settings are never touched.</p>
@@ -539,7 +551,7 @@ async function loadTools() {
   g.appendChild(cc); $('#ccBtn', cc).onclick = () => confirmBox('Clear the shader cache?', 'The next start builds every shader again, which takes a while once.', 'Clear', () => safe(() => startJob('clearcache', { driver: $('#ccDrv').checked })));
   // checks
   const sr = t.shaderReplace;
-  const srTxt = !sr ? (vodka ? 'Checked after the next install or update.' : 'This build translates every shader itself (no replacements).') : (sr.Bad || sr.Extra || sr.Missing) ? `${sr.Bad} changed, ${sr.Extra} extra, ${sr.Missing} missing: reinstall this version on the Mods page to fix it.` : 'Exactly the release\'s pack.';
+  const srTxt = !sr ? (t.build !== 'lmb' ? 'Checked after the next install or update.' : 'This build translates every shader itself (no replacements).') : (sr.Bad || sr.Extra || sr.Missing) ? `${sr.Bad} changed, ${sr.Extra} extra, ${sr.Missing} missing: reinstall this version on the Mods page to fix it.` : 'Exactly the release\'s pack.';
   const ck = tool('check', 'Checks', `<div class="checks">
       <div><span class="k">Shader pack</span><span class="status ${sr && (sr.Bad || sr.Extra || sr.Missing) ? 'bad' : ''}"><span class="dot"></span>${esc(srTxt)}</span></div>
       <div><span class="k">Weather</span><span class="status"><span class="dot"></span>${t.weatherMod ? 'VarIable Weather is on, so the build\'s weather fix stays off' : 'The build\'s own weather fix'}</span></div>
@@ -560,7 +572,7 @@ function renderQ6() {
   $('#gdExe').onclick = () => safe(async () => { const r = await api('pickexe', { start: $('#gdPath').value }); if (r.path) $('#gdPath').value = r.path; });
   $('#gdSave').onclick = () => safe(async () => { await api('gamedir', { path: $('#gdPath').value.trim() }); await refresh(); toast('Game folder set'); });
 
-  const keys = [['builds', 'Builds', 'vodka and LMB with their mods'], ['data', 'Saves and game settings', ''], ['cache', 'Shader cache', ''], ['saves', 'Save profiles', ''], ['backups', 'Backups', 'files updates replaced'], ['temp', 'Downloads', 'emptied after each install']];
+  const keys = [['builds', 'Builds', 'vodka, LMB and Bogdy with their mods'], ['data', 'Saves and game settings', ''], ['cache', 'Shader cache', ''], ['saves', 'Save profiles', ''], ['backups', 'Backups', 'files updates replaced'], ['temp', 'Downloads', 'emptied after each install']];
   const pk = { builds: 'Builds', data: 'Data', cache: 'Cache', saves: 'Saves', backups: 'Backups', temp: 'Temp' };
   const rows = keys.map(([k, l, d]) => `<div class="pl-row"><span class="k">${l}${d ? ` <i>(${d})</i>` : ''}</span><div class="pl-in"><input type="text" data-path="${k}" value="${esc((S.pathOverrides || {})[k] || '')}" placeholder="${esc(S.paths[pk[k]])}" spellcheck="false"><button class="btn small ghost" data-pick="${k}">Browse</button></div></div>`).join('');
   const pf = tool('folder', 'Where Q6 keeps things', `<p>Everything lives in the install folder <b>${esc(S.root)}</b>. Point any part somewhere else here (blank = the default). Q6 doesn't move what's already there: move it yourself first, then set the new place.</p><div class="pathlist">${rows}</div><div class="row"><button class="btn primary" id="pathSave">Save folders</button></div>`);
@@ -586,7 +598,7 @@ function renderQ6() {
   g.appendChild(sc);
   $$('[data-sc]', sc).forEach(b => b.onclick = () => safe(async () => { await api('shortcut', { where: b.dataset.sc }); await refresh(); renderQ6(); toast('Shortcut made'); }));
 
-  const ab = tool('star', 'About Q6', `<p>Q6 replaces Ignition: one launcher for vodka and Larp More Better, their settings, your mods with our compatibility patches, saves and updates. Mods and builds come from their makers' GitHub releases, checked against their SHA-256 lists where they publish one.</p>
+  const ab = tool('star', 'About Q6', `<p>Q6 replaces Ignition: one launcher for vodka, Larp More Better and Bogdy (VIctory Suspect), their settings, your mods with our compatibility patches, saves and updates. Mods and builds come from their makers' GitHub releases, checked against their SHA-256 lists where they publish one.</p>
     <div class="row"><button class="btn small ghost" data-open="logs">Open logs</button><button class="btn small ghost" id="q6Quit">Close Q6</button></div>`);
   g.appendChild(ab);
   $$('[data-open]', ab).forEach(b => b.onclick = () => api('open', { what: b.dataset.open }));
@@ -594,7 +606,7 @@ function renderQ6() {
 }
 
 // --- first start --------------------------------------------------------------------------------
-let setupStep = 0, setupMode = null;
+let setupStep = 0, setupMode = null, setupBuild = null;
 function showSetup() {
   const s = $('#setup'); if (!s.hidden) return;   // already open: a refresh mustn't redraw it (that undid your choices)
   s.hidden = false; setupMode = S.ignition ? 'import' : 'fresh'; renderSetup();
@@ -603,15 +615,17 @@ function renderSetup() {
   const b = $('#setupBody');
   if (S.job && S.job.state === 'running') { setupStep = 1; setupProgress(b); return; }
   if (setupStep === 0) {
-    b.innerHTML = `<h1>Welcome to Q6</h1><p>One launcher for your game on PC: vodka or Larp More Better, your mods with our compatibility patches, settings, saves and updates. Everything goes in <b>${esc(S.root)}</b>.</p>
+    b.innerHTML = `<h1>Welcome to Q6</h1><p>One launcher for your game on PC: vodka, Larp More Better or Bogdy, your mods with our compatibility patches, settings, saves and updates. Everything goes in <b>${esc(S.root)}</b>.</p>
       <label class="muted" style="font-size:12.5px">Game folder (with game_scarlett_master.exe)</label>
       ${S.gameDir || S.suggestedGameDir ? '' : '<div class="toast bad" style="position:static;transform:none;margin:6px 0 4px;animation:none">Q6 couldn\'t find the game by itself. Pick its folder, or find game_scarlett_master.exe.</div>'}
       <div class="pathrow"><input type="text" id="suGame" value="${esc(S.gameDir || S.suggestedGameDir || '')}" spellcheck="false" placeholder="For example D:\\Games\\MyGame"><button class="btn" id="suPick">Browse</button><button class="btn" id="suExe">Find the exe</button></div>
       <button class="opt ${setupMode === 'import' ? 'sel' : ''}" data-m="import" ${S.ignition ? '' : 'disabled style="opacity:.45"'}><span class="radio"></span><div><b>Bring over my Ignition setup</b><span>${S.ignition ? `Copies vodka, every mod and its settings, your saves and the shader cache from ${esc(S.ignition)}. Ignition itself isn't changed, so it keeps working.` : 'No Ignition install found next to Q6.'}</span></div></button>
-      <button class="opt ${setupMode === 'fresh' ? 'sel' : ''}" data-m="fresh"><span class="radio"></span><div><b>Fresh install</b><span>Downloads the newest vodka. Add mods afterwards on the Mods page.</span></div></button>
+      <button class="opt ${setupMode === 'fresh' ? 'sel' : ''}" data-m="fresh"><span class="radio"></span><div><b>Fresh install</b><span>Downloads the newest release of the build you pick, with the graphics runtimes it needs. Add mods afterwards on the Mods page.</span></div></button>
+      <div id="suBuild" class="ticks ${setupMode === 'fresh' ? '' : 'hide'}"><label>Build <select id="suBuildSel">${Object.keys(S.builds).map(k => `<option value="${k}" ${k === (setupBuild || 'vodka') ? 'selected' : ''}>${esc(S.builds[k].long)}${S.builds[k].nvidiaOnly ? ' (NVIDIA cards only)' : ''}</option>`).join('')}</select></label></div>
       <div id="suTicks" class="ticks ${setupMode === 'import' ? '' : 'hide'}"><label><input type="checkbox" class="check" id="suData" checked> Copy my saves and achievements</label><label><input type="checkbox" class="check" id="suCache" checked> Copy the shader cache (a few GB, saves a long first start)</label></div>
       <div class="foot"><span class="muted" style="font-size:12.5px">Folders can be changed later in Q6 settings.</span><button class="btn primary" id="suGo">Set up Q6</button></div>`;
     $$('.opt', b).forEach(o => o.onclick = () => { if (o.disabled) return; setupMode = o.dataset.m; renderSetup(); });
+    $('#suBuildSel').onchange = e => { setupBuild = e.target.value; };
     $('#suPick').onclick = () => safe(async () => { const r = await api('pickfolder', { title: 'Pick the game folder', start: $('#suGame').value }); if (r.path) $('#suGame').value = r.path; });
     $('#suExe').onclick = () => safe(async () => { const r = await api('pickexe', { start: $('#suGame').value }); if (r.path) $('#suGame').value = r.path; });
     $('#suGo').onclick = () => safe(async () => {
@@ -620,7 +634,7 @@ function renderSetup() {
       await api('gamedir', { path: gd });
       setupStep = 1;
       if (setupMode === 'import') await startJob('import', { ignition: S.ignition, gameDir: gd, copyData: $('#suData').checked, copyCache: $('#suCache').checked }, { then: 'desktop' });
-      else await startJob('setup/fresh', { gameDir: gd, build: 'vodka' }, { then: 'desktop' });
+      else await startJob('setup/fresh', { gameDir: gd, build: $('#suBuildSel').value }, { then: 'desktop' });
       setupProgress(b);
     });
   }

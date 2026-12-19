@@ -261,10 +261,17 @@ function Get-GameTabRows([string]$b) {
             $k = [string]$i.key
             if ($k -in 'pipeline_cache_dir', 'borderless', 'vehicle_camera', 'profile_quality') { continue }
             $hint = Remove-LmbJargon ([string]$i.hint)
-            $hint = $hint -replace "\b[Tt]he title's\b", "the game's" -replace '\b[Tt]he title\b', 'the game' -replace "\b[Tt]he layer's\b", "LMB's" -replace '\b[Tt]he layer\b', 'LMB'
+            $bn = if ($b -eq 'bogdy') { 'Bogdy' } else { 'LMB' }
+            $hint = $hint -replace "\b[Tt]he title's\b", "the game's" -replace '\b[Tt]he title\b', 'the game' -replace "\b[Tt]he layer's\b", "$bn's" -replace '\b[Tt]he layer\b', $bn
             $label = [string]$i.label; $plainCh = $null
             $isMain = $GameMainDetail -contains $k
             if ($GamePlain.Contains($k)) { $pl = $GamePlain[$k]; $label = $pl.label; $hint = $pl.hint; $plainCh = $pl.choices; $tab = $pl.tab; $grp = $pl.group }
+            elseif ($b -eq 'bogdy' -and $k -in 'picture_mode', 'display_mode', 'ultrawide', 'hdr', 'vsync', 'panel_scale') { $tab = 'Display'; $grp = 'Screen' }
+            elseif ($b -eq 'bogdy' -and $k -in 'weather_fix', 'discord_presence', 'first_person_fov', 'crowd_density', 'traffic_density') { $tab = 'Game'; $grp = 'Playing' }
+            elseif ($b -eq 'bogdy' -and [string]$g.title -in 'Controller', 'Ray tracing', 'Textures', 'Overlay (F9)') {
+                $tab = @{ 'Controller' = 'Controller'; 'Ray tracing' = 'Graphics'; 'Textures' = 'Graphics'; 'Overlay (F9)' = 'Advanced' }[[string]$g.title]
+                $grp = @{ 'Controller' = 'DualSense and buttons'; 'Ray tracing' = 'Ray tracing'; 'Textures' = 'Textures'; 'Overlay (F9)' = 'Overlay (F9)' }[[string]$g.title]
+            }
             elseif ($k -like 'hdr_*') { $tab = 'Display'; $grp = 'HDR fine-tuning'; $label = $label -replace '^HDR\s+', '' -replace '\s*\(RenoDX\)', ' (RenoDX style only)'; $label = $label.Substring(0, 1).ToUpper() + $label.Substring(1) }
             elseif ($isMain) { $tab = 'Graphics'; $grp = 'Detail (may not change anything yet)' }
             elseif ([string]$g.title -match '^Untested') { $tab = 'Advanced'; $grp = 'Fine detail (untested: may not change anything)' }
