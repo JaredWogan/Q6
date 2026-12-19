@@ -139,20 +139,39 @@ function Start-Hidden([string]$exe, [string]$argLine, [string]$logPath, [hashtab
 }
 function Q([string]$s) { '"' + $s + '"' }
 
+function Get-PandaMartLimitValue([string]$kind, [int64]$n) {
+    switch ($kind) {
+        'n' { $n } 'n-1' { $n - 1 } 'n+1' { $n + 1 } 'n-2' { $n - 2 }
+        '-n' { -$n } '-n-1' { -$n - 1 } 'L-n' { 1000000000 - $n }
+    }
+}
 function Repair-PandaMartBuckMe {
     # PandaMart pays business takings only into the BuckMe account it knows, item 00fc0216 (the account
     # of the save its author measured). A save whose BuckMe account is another item never gets paid
     # ("BuckMe balance no active stack"). phonemod.log names the bank accounts the game counts for the
     # player: the one PandaMart doesn't know is the player's BuckMe, and its id is put in the DLL's
-    # place of 00fc0216 (a copy of the DLL as it came stays in BACKUPS\pandamart).
+    # place of 00fc0216. PandaMart also takes that account to hold $400,000 natively, but another
+    # account can hold less (the game stops a deposit at its limit: "daily deposit 9 of 23785"). Q6
+    # measures that limit from the log and puts it in PandaMart's place of $400,000, so PandaMart's
+    # own route for a balance above the game's limit (a save record, put back at load) carries the rest.
+    # Every patch starts from the DLL as it came, kept in BACKUPS\pandamart.
     if (-not (& $parts['pandamart'].Present) -or (Test-PartOff 'pandamart')) { return }
     $dll = @(Get-ChildItem -LiteralPath $binMods -Filter 'phonemod*.dll' -File -ErrorAction SilentlyContinue)[0]
     if (-not $dll) { return }
     $logs = @((Join-Path $P.Data 'phonemod.log'), (Join-Path $P.Logs 'game\phonemod.log')) | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } -Descending
-    $accounts = $null
+    $accounts = $null; $measured = $null
     foreach ($l in $logs) {
         $m = @(Select-String -LiteralPath $l -Pattern 'bank buckets are the accounts \[([^\]]*)\]' -ErrorAction SilentlyContinue)
-        if ($m.Count) { $accounts = @([regex]::Matches($m[-1].Matches[0].Groups[1].Value, '[0-9a-f]{8}') | ForEach-Object { $_.Value }); break }
+        if (-not $m.Count) { continue }
+        $accounts = @([regex]::Matches($m[-1].Matches[0].Groups[1].Value, '[0-9a-f]{8}') | ForEach-Object { $_.Value })
+        # The game's limit: the balance right after a deposit it cut short.
+        $short = $false
+        foreach ($s in @(Select-String -LiteralPath $l -Pattern 'daily deposit (\d+) of (\d+) to BuckMe|BuckMe balance \$([\d,]+)' -ErrorAction SilentlyContinue)) {
+            $g = $s.Matches[0].Groups
+            if ($g[1].Success) { $short = [int64]$g[1].Value -lt [int64]$g[2].Value }
+            elseif ($short) { $measured = [int64]($g[3].Value -replace ',', ''); $short = $false }
+        }
+        break
     }
     if (-not $accounts) { return }
     $known = '00fc0216', '33894998', 'db44180c', '72151ac3', 'a61b8949'
@@ -190,8 +209,8 @@ public static int Replace(byte[] d, byte[] from, byte[] to) {
     $state = Join-Path $bk ($dll.Name + '.q6')
     $from = [BitConverter]::GetBytes([uint32]0x00fc0216)
     $bytes = [IO.File]::ReadAllBytes($dll.FullName)
-    $n = [Q6.BytePatch2]::Replace($bytes.Clone(), $from, $from)
-    if ($n -ge 20) {
+    $hadLimit = 400000
+    if ([Q6.BytePatch2]::Replace($bytes.Clone(), $from, $from) -ge 20) {
         # The DLL as it came (first run, or a new PandaMart): it becomes the original every patch starts from.
         New-Item -ItemType Directory -Force -Path $bk | Out-Null
         Copy-Item -LiteralPath $dll.FullName -Destination $orig -Force
@@ -201,8 +220,10 @@ public static int Replace(byte[] d, byte[] from, byte[] to) {
         # Patched before: re-patch only from the original Q6 kept, and only if the DLL is the one Q6 wrote.
         if (-not (Test-Path -LiteralPath $orig)) { return }
         $cur = $bytes; $bytes = [IO.File]::ReadAllBytes($orig)
-        $st = if (Test-Path -LiteralPath $state) { (Get-Content -LiteralPath $state -Raw).Trim() -split '\s+' } else { @() }
-        if ($st.Count -ge 2 -and (Get-FileHash -LiteralPath $dll.FullName -Algorithm MD5).Hash -eq $st[1]) { $had = $st[0] }
+        $st = if (Test-Path -LiteralPath $state) { @((Get-Content -LiteralPath $state -Raw).Trim() -split '\s+') } else { @() }
+        $hash = (Get-FileHash -LiteralPath $dll.FullName -Algorithm MD5).Hash
+        if ($st.Count -eq 2 -and $hash -eq $st[1]) { $had = $st[0] }
+        elseif ($st.Count -eq 3 -and $hash -eq $st[2]) { $had = $st[0]; $hadLimit = [int64]$st[1] }
         else {
             # No record (patched by Q6 0.5.1): read the id at the first place the original holds 00fc0216,
             # and accept it only if patching the original with it gives exactly this DLL.
@@ -212,18 +233,47 @@ public static int Replace(byte[] d, byte[] from, byte[] to) {
             $had = '{0:x8}' -f [BitConverter]::ToUInt32($cur, $at)
             $chk = $bytes.Clone(); [void][Q6.BytePatch2]::Replace($chk, $from, [BitConverter]::GetBytes([uint32][Convert]::ToUInt32($had, 16)))
             if (-not [Q6.BytePatch2]::Same($chk, $cur)) { return }
-            Set-Content -LiteralPath $state -Value ("$had " + (Get-FileHash -LiteralPath $dll.FullName -Algorithm MD5).Hash) -Encoding ASCII
         }
     }
-    if ($had -eq $want) { return }
+    # The limit: PandaMart's own for its account; else the one just measured, or the one Q6 put in for this account before.
+    $limit = 400000
+    if ($want -ne '00fc0216') {
+        if ($measured -and $measured -ge 1000 -and $measured -lt 400000) { $limit = $measured }
+        elseif ($had -eq $want) { $limit = $hadLimit }
+    }
+    if ($had -eq $want -and $hadLimit -eq $limit) { return }
+    # Where PandaMart 6.7 holds its BuckMe limit, $400,000 (shopbuckme.rs NATIVE): file offset of each 32-bit
+    # value and what it is in terms of the limit n (L is its top balance, 1,000,000,000). Keyed by the MD5
+    # of the DLL as it came; every value is checked before it is changed.
+    $limitSites = @{
+        '304E804DD57DED2889500D2331EC00B7' = '735e:n,d7114:n,f6f21:n,13e5c0:n,13ef9e:n,1829f8:n,2200b5:n,2200eb:n,33fae3:n,34747d:n,356f48:n,357cbf:n,35cedb:n,35f06c:n,35f5bd:n,37cc51:n,357d52:n-1,336abd:n+1,33f84d:n-2,361034:n-2,361489:n-2,3627a3:n-2,362a67:n-2,21ff1f:-n,3176d5:-n,3176ae:-n-1,33627e:-n-1,3176b4:L-n,336284:L-n'
+    }
+    $origHash = (Get-FileHash -LiteralPath $orig -Algorithm MD5).Hash
     $to = [BitConverter]::GetBytes([uint32][Convert]::ToUInt32($want, 16))
     $n = [Q6.BytePatch2]::Replace($bytes, $from, $to)
     if ($n -lt 20) { if ($n) { Log "  PandaMart BuckMe: $n place(s) of 00fc0216 only, left as it is" }; return }
+    $put = 400000
+    if ($limit -ne 400000) {
+        $sites = $limitSites[$origHash]
+        if (-not $sites) { Log "  PandaMart BuckMe: your account holds `$$limit in the game, but Q6 doesn't know where this PandaMart keeps its limit; deposits stop at `$$limit" }
+        else {
+            $plan = @(foreach ($e in $sites -split ',') { $o, $k = $e -split ':'; [pscustomobject]@{ At = [Convert]::ToInt32($o, 16); Kind = $k } })
+            $ok = @($plan | Where-Object { $_.At + 4 -le $bytes.Length -and [BitConverter]::ToInt32($bytes, $_.At) -eq (Get-PandaMartLimitValue $_.Kind 400000) }).Count -eq $plan.Count
+            if (-not $ok) { Log "  PandaMart BuckMe: the limit's places in $($dll.Name) aren't as expected; its limit left at `$400,000" }
+            else {
+                foreach ($e in $plan) { [Array]::Copy([BitConverter]::GetBytes([int32](Get-PandaMartLimitValue $e.Kind $limit)), 0, $bytes, $e.At, 4) }
+                $put = $limit
+            }
+        }
+    }
     $tmp = $dll.FullName + '.q6tmp'
     [IO.File]::WriteAllBytes($tmp, $bytes); Move-Item -LiteralPath $tmp -Destination $dll.FullName -Force
-    Set-Content -LiteralPath $state -Value ("$want " + (Get-FileHash -LiteralPath $dll.FullName -Algorithm MD5).Hash) -Encoding ASCII
+    Set-Content -LiteralPath $state -Value ("$want $put " + (Get-FileHash -LiteralPath $dll.FullName -Algorithm MD5).Hash) -Encoding ASCII
     if ($want -eq '00fc0216') { Log "  PandaMart BuckMe: this save's BuckMe is the one PandaMart knows, $($dll.Name) put back as it came" }
-    else { Log "  PandaMart BuckMe: your BuckMe account is $want (was $had), put in $n place(s) in $($dll.Name) (the DLL as it came: $orig)" }
+    else {
+        $lim = if ($put -ne 400000) { ", its limit in the game `$$put (deposits past it go through PandaMart's big-balance route)" } else { '' }
+        Log "  PandaMart BuckMe: your BuckMe account is $want (was $had)$lim, put in $($dll.Name) (the DLL as it came: $orig)"
+    }
 }
 function Start-Q6Game {
     $note = $null
