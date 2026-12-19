@@ -139,6 +139,51 @@ function Start-Hidden([string]$exe, [string]$argLine, [string]$logPath, [hashtab
 }
 function Q([string]$s) { '"' + $s + '"' }
 
+function Repair-PandaMartBuckMe {
+    # PandaMart pays business takings only into the BuckMe account it knows, item 00fc0216 (the account
+    # of the save its author measured). A save whose BuckMe account is another item never gets paid
+    # ("BuckMe balance no active stack"). phonemod.log names the bank accounts the game counts for the
+    # player: the one PandaMart doesn't know is the player's BuckMe, and its id is put in the DLL's
+    # place of 00fc0216 (a copy of the DLL as it came stays in BACKUPS\pandamart).
+    if (-not (& $parts['pandamart'].Present) -or (Test-PartOff 'pandamart')) { return }
+    $dll = @(Get-ChildItem -LiteralPath $binMods -Filter 'phonemod*.dll' -File -ErrorAction SilentlyContinue)[0]
+    if (-not $dll) { return }
+    $logs = @((Join-Path $P.Data 'phonemod.log'), (Join-Path $P.Logs 'game\phonemod.log')) | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } -Descending
+    $accounts = $null
+    foreach ($l in $logs) {
+        $m = @(Select-String -LiteralPath $l -Pattern 'bank buckets are the accounts \[([^\]]*)\]' -ErrorAction SilentlyContinue)
+        if ($m.Count) { $accounts = @([regex]::Matches($m[-1].Matches[0].Groups[1].Value, '[0-9a-f]{8}') | ForEach-Object { $_.Value }); break }
+    }
+    if (-not $accounts) { return }
+    $known = '00fc0216', '33894998', 'db44180c', '72151ac3', 'a61b8949'
+    $mine = @($accounts | Where-Object { $_ -notin $known } | Select-Object -Unique)
+    if ($mine.Count -ne 1) { return }
+    $id = [Convert]::ToUInt32($mine[0], 16)
+    if (-not ('Q6.BytePatch' -as [type])) {
+        Add-Type -Namespace Q6 -Name BytePatch -MemberDefinition @'
+public static int Replace(byte[] d, byte[] from, byte[] to) {
+    int n = 0;
+    for (int i = 0; i + from.Length <= d.Length; i++) {
+        bool hit = true;
+        for (int j = 0; j < from.Length; j++) { if (d[i + j] != from[j]) { hit = false; break; } }
+        if (hit) { System.Array.Copy(to, 0, d, i, to.Length); n++; i += from.Length - 1; }
+    }
+    return n;
+}
+'@
+    }
+    $bytes = [IO.File]::ReadAllBytes($dll.FullName)
+    $from = [BitConverter]::GetBytes([uint32]0x00fc0216)
+    $to = [BitConverter]::GetBytes([uint32]$id)
+    $n = [Q6.BytePatch]::Replace($bytes, $from, $to)
+    if ($n -lt 20) { if ($n) { Log "  PandaMart BuckMe: $n place(s) of 00fc0216 only, left as it is" }; return }
+    $bk = Join-Path $P.Backups 'pandamart'; New-Item -ItemType Directory -Force -Path $bk | Out-Null
+    $orig = Join-Path $bk ($dll.Name + '.orig')
+    Copy-Item -LiteralPath $dll.FullName -Destination $orig -Force
+    $tmp = $dll.FullName + '.q6tmp'
+    [IO.File]::WriteAllBytes($tmp, $bytes); Move-Item -LiteralPath $tmp -Destination $dll.FullName -Force
+    Log "  PandaMart BuckMe: your BuckMe account is $($mine[0]), put in $n place(s) of 00fc0216 in $($dll.Name) (the DLL as it came: $orig)"
+}
 function Start-Q6Game {
     $note = $null
     $b = Get-ActiveBuild
@@ -149,6 +194,7 @@ function Start-Q6Game {
     if (-not (Test-BuildInstalled $b)) { throw "$($Builds[$b].Long) isn't installed yet: install it on the Play page." }
     if (Test-GameRunning) { throw 'The game is already running.' }
     try { Move-StrayModSaves } catch { Log "  PandaMart saves: $($_.Exception.Message)" }
+    try { Repair-PandaMartBuckMe } catch { Log "  PandaMart BuckMe: $($_.Exception.Message)" }
     try { Use-ShippedDefaults $b; Use-Build $b; Sync-RayReconstruction $b } catch { Log "  shipped defaults: $($_.Exception.Message)" }
     $pf = Get-ProgressFile; Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue
     $weather = (Get-WeatherModOn) -and -not (Test-PartOff 'weather')
@@ -173,6 +219,9 @@ function Start-Q6Game {
         # PandaMart (and other larp-lineage mods) keep their saves in LARP_DATA_DIR, which Bogdy doesn't
         # set: the same shared folder as on vodka and LMB, so they stay with the saves and profiles
         $L.Env.LARP_DATA_DIR = $P.Data
+        # PandaMart's businesses check the game's lock function (+0x4b40) before they run: Bogdy's spin-lock
+        # speed-up rewrites it (as LMB's does), so it stays off while PandaMart is on
+        if ((& $parts['pandamart'].Present) -and -not (Test-PartOff 'pandamart')) { $L.Env.BOGDY_TTAS_SPINFIX = '0'; Log '  BOGDY_TTAS_SPINFIX=0: PandaMart is on' }
         New-Item -ItemType Directory -Force -Path $L.Env.BOGDY_CACHE_DIR | Out-Null
         # its own launcher removes every BOGDY_ / VICTORY_ variable it didn't set: the server's are left out too
         foreach ($k in @([Environment]::GetEnvironmentVariables().Keys)) { if ("$k" -match '^(BOGDY|VICTORY)_' -and -not $L.Env.Contains("$k")) { $L.Env["$k"] = '' } }

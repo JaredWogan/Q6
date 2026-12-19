@@ -51,7 +51,10 @@ function Get-RelFromCache([string]$k, [string]$tag) {
     if (-not $c.Contains($k) -or -not @($c[$k].list).Count) { $c = Update-ReleaseCache @($k) }
     $l = @($c[$k].list)
     $r = if ($tag) { $l | Where-Object { $_.Tag -eq $tag } | Select-Object -First 1 } else { $st = $l | Where-Object { -not $_.Pre } | Select-Object -First 1; if ($st) { $st } else { $l | Select-Object -First 1 } }   # no tag: the newest stable one
-    if (-not $r) { throw "$($parts[$k].Name): no release $tag found" }
+    if (-not $r) {
+        $why = if ($c.Contains($k) -and $c[$k].error) { ": $($c[$k].error)" } else { '' }
+        throw "$($parts[$k].Name): no release$(if ($tag) { " $tag" }) found$why"
+    }
     ConvertTo-Rel $r
 }
 function Get-ModFilesFrom([string]$fromBuild) {

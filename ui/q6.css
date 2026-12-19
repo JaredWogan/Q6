@@ -78,7 +78,7 @@ h3 { font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
 .sub { font-size: 16px; color: var(--mute); margin: 0; max-width: 620px; }
 
 /* build cards */
-.builds { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin: 30px 0 26px; }
+.builds { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin: 30px 0 26px; }
 .bcard { position: relative; text-align: left; padding: 20px 22px 18px; border-radius: 20px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; overflow: hidden;
   transition: border-color .2s, transform .2s, background .2s; backdrop-filter: blur(10px); }
 .bcard:hover { border-color: var(--line2); transform: translateY(-2px); }
@@ -95,7 +95,8 @@ h3 { font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
 .bcard .mark { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font: 800 15px InterDisplay; color: #0b0610; background: linear-gradient(135deg, var(--c1), var(--c2)); box-shadow: 0 8px 24px -8px var(--c1); }
 .bcard .bc-name { font: 700 19px InterDisplay; letter-spacing: -.01em; }
 .bcard .bc-ver { font-size: 12.5px; color: var(--mute); }
-.bcard .bc-state { margin-left: auto; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em; padding: 5px 9px; border-radius: 999px; border: 1px solid var(--line2); color: var(--mute); }
+.bcard .bc-state { margin-left: auto; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em; padding: 5px 9px; border-radius: 999px; border: 1px solid var(--line2); color: var(--mute); white-space: nowrap; flex-shrink: 0; align-self: flex-start; }
+.bcard .bc-top > div:nth-child(2) { min-width: 0; }
 .bcard.on .bc-state { color: #0b0610; border-color: transparent; background: linear-gradient(135deg, var(--c1), var(--c2)); }
 .bcard p { margin: 12px 0 0; color: var(--mute); font-size: 13.5px; position: relative; z-index: 1; }
 .bcard .bc-btn { margin-top: 12px; position: relative; z-index: 1; }

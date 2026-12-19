@@ -84,13 +84,64 @@ function Get-ReleasesFromPages($repo, $count = 5) {
         [pscustomobject]@{ tag_name = $tag; draft = $false; assets = $assets }
     }
 }
+# Windows PowerShell 5.1 speaks only TLS 1.2 here; a site that wants TLS 1.3 (VIctory Bogdy's Gitea)
+# fails with "an unexpected error occurred on a send". Windows' own curl.exe speaks what Windows does:
+# these try PowerShell first, then curl.exe.
+function Get-CurlExe { if ($IsWin) { Get-Command curl.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null } }
+function Get-UrlText([string]$url, [int]$timeout = 30, [string]$accept) {
+    $h = @{ 'User-Agent' = $gh['User-Agent'] }; if ($accept) { $h['Accept'] = $accept }
+    try {
+        $r = Invoke-WebRequest -Uri $url -Headers $h -UseBasicParsing -TimeoutSec $timeout
+        if ($r.Content -is [byte[]]) { return [Text.Encoding]::UTF8.GetString($r.Content) }
+        return [string]$r.Content
+    } catch {
+        $curl = Get-CurlExe; if (-not $curl) { throw }
+        Log "  $url through curl.exe ($($_.Exception.Message))"
+        $tmp = [IO.Path]::GetTempFileName()
+        try {
+            $ca = @('--location', '--fail', '--silent', '--show-error', '--proto', '=https', '--max-time', "$timeout", '-A', $gh['User-Agent'], '--output', $tmp)
+            if ($accept) { $ca += @('-H', "Accept: $accept") }
+            & $curl.Source @ca $url
+            if ($LASTEXITCODE -ne 0) { throw "$url could not be read (curl exit $LASTEXITCODE)" }
+            [IO.File]::ReadAllText($tmp, [Text.Encoding]::UTF8)
+        } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+}
+function Save-Url([string]$url, [string]$file, [int]$timeout = 600) {
+    try { Invoke-WebRequest -Uri $url -OutFile $file -Headers @{ 'User-Agent' = $gh['User-Agent'] } -UseBasicParsing -TimeoutSec $timeout }
+    catch {
+        $curl = Get-CurlExe; if (-not $curl) { throw }
+        Log "  $url through curl.exe ($($_.Exception.Message))"
+        & $curl.Source --location --fail --silent --show-error --retry 2 --proto '=https' --proto-redir '=https' --max-time "$timeout" -A $gh['User-Agent'] --output $file $url
+        if ($LASTEXITCODE -ne 0) { throw "download failed: $url (curl exit $LASTEXITCODE)" }
+    }
+}
+function Get-UnreachableReason([string]$hostName, [string]$err) {
+    # A site that can't be opened: an internet provider's filter (Spectrum's Security Shield, made by
+    # CUJO, for one) answers a plain http:// request with a redirect to its block page, and garbles https
+    # ("an unexpected error occurred on a send", curl exit 35). Said plainly when that's what happened.
+    $block = $null
+    try {
+        $rq = [Net.HttpWebRequest]::Create("http://$hostName/"); $rq.AllowAutoRedirect = $false; $rq.Timeout = 8000; $rq.UserAgent = $gh['User-Agent']
+        try { $rs = $rq.GetResponse() } catch [Net.WebException] { $rs = $_.Exception.Response }
+        if ($rs) { $loc = [string]$rs.Headers['Location']; $rs.Close(); if ($loc -and $loc -notmatch ('^https?://' + [regex]::Escape($hostName) + '(/|$)')) { $block = ([uri]$loc).Host } }
+    } catch {}
+    if ($block -and $block -match '(?i)block|cujo|filter|warn|guard|shield|safe') {
+        return "Your internet connection is blocking $hostName (it sends it to $block, a provider's security filter, such as Spectrum's Security Shield). Allow $hostName in that filter's settings, then try again."
+    }
+    "Q6 couldn't connect to $hostName ($err). If other sites work, something on your network (a router or provider security filter, a firewall or VPN) may be blocking it."
+}
 function Get-Releases($repo, $assetRe, $sumsRe, $pages = 5) {
     # every release (pre-releases too, no drafts) that has the asset, highest version first
     # GitHub's API allows 60 lookups an hour per internet connection. When that's used up (403 / 429)
     # the same facts are read from the public release pages instead, which have no such limit.
     # host/owner/name: a Gitea release list (the same fields as GitHub's: tag_name, draft, prerelease,
     # published_at, assets[].name and .browser_download_url), read without signing in
-    if ($repo -match '^([\w-]+(?:\.[\w-]+)+)/([\w.-]+/[\w.-]+)$') { $rels = Invoke-RestMethod -Uri "https://$($matches[1])/api/v1/repos/$($matches[2])/releases?limit=30" -Headers @{ 'User-Agent' = $gh['User-Agent']; 'Accept' = 'application/json' } -TimeoutSec 20 }
+    if ($repo -match '^([\w-]+(?:\.[\w-]+)+)/([\w.-]+/[\w.-]+)$') {
+        $gHost = $matches[1]
+        try { $rels = @(Get-UrlText "https://$gHost/api/v1/repos/$($matches[2])/releases?limit=30" 20 'application/json' | ConvertFrom-Json) | ForEach-Object { $_ } }
+        catch { throw (Get-UnreachableReason $gHost $_.Exception.Message) }
+    }
     else { try { $rels = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=30" -Headers $gh -TimeoutSec 20 }
     catch {
         $code = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
@@ -124,12 +175,11 @@ function Get-Asset($rel, $part) {
     $dir = Join-Path $tmpRoot $part
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $file = Join-Path $dir $rel.Name
-    Invoke-WebRequest -Uri $rel.Url -OutFile $file -Headers @{ 'User-Agent' = $gh['User-Agent'] } -UseBasicParsing -TimeoutSec 600
+    Save-Url $rel.Url $file 600
     # (a release with no SHA-256 list once came back from the cache as an empty object, not $null)
     $sumsUrl = if ($rel.Sums -is [string]) { $rel.Sums } else { '' }
     if ($sumsUrl) {
-        $sums = Invoke-WebRequest -Uri $sumsUrl -Headers @{ 'User-Agent' = $gh['User-Agent'] } -UseBasicParsing -TimeoutSec 30
-        $text = if ($sums.Content -is [byte[]]) { [Text.Encoding]::ASCII.GetString($sums.Content) } else { [string]$sums.Content }
+        $text = Get-UrlText $sumsUrl 30
         $line = ($text -split "`r?`n") | Where-Object { $_ -match ('\s\*?' + [regex]::Escape($rel.Name) + '\s*$') } | Select-Object -First 1
         if (-not $line) { throw "$($rel.Name) isn't in the release's SHA-256 list" }
         $expect = ($line -split '\s+')[0].ToLowerInvariant()

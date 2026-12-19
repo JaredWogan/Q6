@@ -133,7 +133,8 @@ function Sync-Q6Config {
 function Log($m) {
     $line = "[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $m
     try { Add-Content -LiteralPath $logFile -Value $line -Encoding UTF8 } catch {}
-    if ($script:JobLog) { [void]$script:JobLog.Add($m); if ($script:JobLog.Count -gt 400) { $script:JobLog.RemoveAt(0) } }
+    # (an empty list counts as false in PowerShell: test for the list itself)
+    if ($null -ne $script:JobLog) { [void]$script:JobLog.Add($m); if ($script:JobLog.Count -gt 400) { $script:JobLog.RemoveAt(0) } }
 }
 function Show-Status($text) { Log "  $text"; if (Get-Command Set-JobStep -ErrorAction SilentlyContinue) { Set-JobStep $text } }
 
