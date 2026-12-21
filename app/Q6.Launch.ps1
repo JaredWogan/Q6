@@ -210,6 +210,12 @@ public static int Replace(byte[] d, byte[] from, byte[] to) {
     $state = Join-Path $bk ($dll.Name + '.q6')
     $from = [BitConverter]::GetBytes([uint32]0x00fc0216)
     $bytes = [IO.File]::ReadAllBytes($dll.FullName)
+    # PandaMart FixedBuckMe (JaredWogan/PandaMart-FixedBuckMe, v7.1 on) finds the BuckMe account and its limit
+    # itself and never fills a stack past the game's limit: nothing to patch.
+    if ([Q6.BytePatch2]::Find($bytes, [Text.Encoding]::ASCII.GetBytes('PandaMart-FixedBuckMe')) -ge 0) {
+        Log "  PandaMart BuckMe: $($dll.Name) is PandaMart FixedBuckMe, which finds your BuckMe account itself; not patched"
+        return
+    }
     $hadLimit = 400000
     if ([Q6.BytePatch2]::Replace($bytes.Clone(), $from, $from) -ge 20) {
         # The DLL as it came (first run, or a new PandaMart): it becomes the original every patch starts from.

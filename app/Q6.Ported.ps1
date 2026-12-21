@@ -392,7 +392,7 @@ $parts['sixm'] = @{
 }
 
 $parts['pandamart'] = @{
-    Name = 'PandaMart'; Repo = 'Leering/PandaMart'; Asset = '^PandaMart-v[\d.]+\.zip$'; Mod = $true; NoVise = $true; NewMod = $true
+    Name = 'PandaMart'; Repo = 'JaredWogan/PandaMart-FixedBuckMe'; Asset = '^PandaMart-v[\d.]+\.zip$'; Mod = $true; NoVise = $true; NewMod = $true
     Present = { [bool](Get-ChildItem -LiteralPath $binMods -Filter 'phonemod*.dll' -File -ErrorAction SilentlyContinue | Select-Object -First 1) }
     Local   = { if ($state['pandamart']) { $state['pandamart'] } else { $f = Get-ChildItem -LiteralPath $binMods -Filter 'phonemod-v*.dll' -File -ErrorAction SilentlyContinue | Select-Object -First 1; if ($f -and $f.Name -match 'v([\d.]+)\.dll$') { "v$($Matches[1])" } } }
     Apply   = { param($rel)
